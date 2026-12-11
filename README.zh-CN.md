@@ -15,14 +15,14 @@
 
 - 没有在其他显卡上测试。RX 6000 和 RX 9000 系列可能还需要更多修复。
 - 第一次启动时，世界刚出现、管线还在编译的那一刻，出现过一次显卡驱动重置（`0x887A0006`）。之后的启动都正常。如果你遇到，重新启动即可。
-- 发布包只有命令行，不含 VODKA 的启动器：见[快速开始](#快速开始)。
+- 发布包含 VODKA 的启动器（`vodka-launcher.exe`，只从本分支的发布页更新），也可以用 `play.ps1` 从命令行启动：见[快速开始](#快速开始)。
 - 基于 VODKA v0.5.5。
 
 ## 快速开始
 
 1. **下载**：在[发布页](https://github.com/VGLALALA/vodka-rdna/releases)下载最新的 `vodka-rdna-win64.zip`，解压到一个单独的文件夹，不要放进游戏文件夹。想校验下载，可以把 `Get-FileHash -Algorithm SHA256 .\vodka-rdna-win64.zip` 的结果和同一发布里的 `SHA256SUMS.txt` 对比。
 2. **更新 AMD 显卡驱动**（Adrenalin），如果驱动比较旧。
-3. **在解压出的文件夹里打开 PowerShell**（按住 Shift 右键点击文件夹，选"在此处打开 PowerShell 窗口"），运行下面的命令，把路径换成你自己的游戏文件夹：
+3. **运行 `vodka-launcher.exe`**，选择游戏文件夹，让它下载运行时，然后点击 **Play**。请用 FSR，不要选 DLSS。或者用命令行：**在解压出的文件夹里打开 PowerShell**（按住 Shift 右键点击文件夹，选"在此处打开 PowerShell 窗口"），运行下面的命令，把路径换成你自己的游戏文件夹：
 
    ```powershell
    powershell -ExecutionPolicy Bypass -File .\play.ps1 -Game 'D:\Games\YourGameFolder'
