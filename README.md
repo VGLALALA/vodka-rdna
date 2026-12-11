@@ -1,5 +1,10 @@
 # vodka-rdna
 
+[![Discord](https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white)](https://discord.gg/UbvZsSkxz)
+[![QQ group](https://img.shields.io/badge/QQ%20group-1137057759-12B7F5?logo=tencentqq&logoColor=white)](#community)
+
+**English** · [简体中文](README.zh-CN.md)
+
 [VODKA](https://github.com/skuza-oss/vodka) made to run on **AMD Radeon cards**. VODKA is skuza's fast fork of `larp`, the Xbox Series compatibility layer, and it supports NVIDIA only: on AMD it crashes while compiling shaders. This fork fixes that. It runs the Xbox Series version of the game on a Windows PC from **your own copy**.
 
 > **This repository contains no game files, game code, game assets, saves, caches, or proprietary SDK binaries.** You need your own copy of the game. The project is independent of the game's developer and publisher, and of VODKA's author.
@@ -15,7 +20,7 @@
 
 ## Quick start
 
-1. **Download** `vodka-rdna-win64.zip` from the [latest release](https://github.com/VGLALALA/vodka-rdna/releases/latest) and extract it to a folder of its own, outside your game folder. To check the download, compare `Get-FileHash -Algorithm SHA256 .\vodka-rdna-win64.zip` with `SHA256SUMS.txt` from the same release.
+1. **Download** `vodka-rdna-win64.zip` from the [newest release](https://github.com/VGLALALA/vodka-rdna/releases) and extract it to a folder of its own, outside your game folder. To check the download, compare `Get-FileHash -Algorithm SHA256 .\vodka-rdna-win64.zip` with `SHA256SUMS.txt` from the same release.
 2. **Update your AMD driver** (Adrenalin) if it is old.
 3. **Open PowerShell in the extracted folder** (Shift + right-click the folder, "Open PowerShell window here") and run, with your own game folder:
 
@@ -40,6 +45,11 @@
 Upscaling, frame generation and the other settings are in the in-game **F10** menu and in `settings.ini` (see the guide below). On AMD use FSR; the DLSS options need an NVIDIA card. Saves and settings are in `%LOCALAPPDATA%\larp\data`, caches in `%LOCALAPPDATA%\larp\cache`.
 
 **If something goes wrong**, open an [issue](https://github.com/VGLALALA/vodka-rdna/issues) with your card, driver version and `%LOCALAPPDATA%\larp\data\<title>\crashes.log`.
+
+## Community
+
+- Discord: [discord.gg/UbvZsSkxz](https://discord.gg/UbvZsSkxz)
+- QQ group: **1137057759**
 
 ## Performance on AMD
 
