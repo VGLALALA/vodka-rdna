@@ -10,8 +10,36 @@
 
 - Not tested on any other card. RX 6000 and RX 9000 cards may need more work.
 - The very first start, while pipelines were still being made as the world appeared, once ended with the driver resetting the card (`0x887A0006`). Starts after that ran clean. If it happens to you, start it again.
-- No release download yet: [build it from source](#build-from-source).
+- The release is command line only, without VODKA's launcher: see [Quick start](#quick-start).
 - Based on VODKA v0.5.5.
+
+## Quick start
+
+1. **Download** `vodka-rdna-win64.zip` from the [latest release](https://github.com/VGLALALA/vodka-rdna/releases/latest) and extract it to a folder of its own, outside your game folder. To check the download, compare `Get-FileHash -Algorithm SHA256 .\vodka-rdna-win64.zip` with `SHA256SUMS.txt` from the same release.
+2. **Update your AMD driver** (Adrenalin) if it is old.
+3. **Open PowerShell in the extracted folder** (Shift + right-click the folder, "Open PowerShell window here") and run, with your own game folder:
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File .\play.ps1 -Game 'D:\Games\YourGameFolder'
+   ```
+
+   The game folder is the one that holds `game_scarlett_master.exe`. It is remembered, so later starts need only `.\play.ps1`.
+4. **The first start**
+   - It downloads Microsoft's Direct3D 12 runtime and AMD FidelityFX from their publishers (VODKA's `get-runtimes.ps1`, which checks each file against a pinned SHA-256).
+   - Then the game window opens and compiles shaders and pipelines at the start screen. That took about 10 minutes on a Ryzen 7 9800X3D; expect up to 25. Press A (or Enter) at the start screen; the game goes on when the compiling is done.
+   - If the game closes during this first start, run `play.ps1` again. What was compiled is kept, and later starts take under a minute.
+
+**Options** of `play.ps1`:
+
+| Option | Meaning |
+| --- | --- |
+| `-Console series-s` | The Series S profile: less card memory, for cards with 8 GB. Default `series-x`. |
+| `-Resolution 2560x1440` | The output size. Default: the game's own (4K on Series X). |
+| `-FrameRate 60` | The frame rate cap. Default 60. |
+
+Upscaling, frame generation and the other settings are in the in-game **F10** menu and in `settings.ini` (see the guide below). On AMD use FSR; the DLSS options need an NVIDIA card. Saves and settings are in `%LOCALAPPDATA%\larp\data`, caches in `%LOCALAPPDATA%\larp\cache`.
+
+**If something goes wrong**, open an [issue](https://github.com/VGLALALA/vodka-rdna/issues) with your card, driver version and `%LOCALAPPDATA%\larp\data\<title>\crashes.log`.
 
 ## Performance on AMD
 
@@ -52,7 +80,7 @@ VODKA never checked for an AMD card, so none of the workarounds larp's AMD build
 
 ## Using it (from vodka's guide)
 
-vodka-rdna has no release download yet: [build it from source](#build-from-source) first. The guide below is vodka's own, so file names such as `vodka-win64.zip` are its release's. The NVIDIA parts (DLSS, Streamline, MFG-Unlocker, Reflex) do nothing on an AMD card; use FSR.
+For starting the game, see [Quick start](#quick-start) above. The guide below is VODKA's own: the release here has no `vodka-launcher.exe`, and file names such as `vodka-win64.zip` are VODKA's release's. The NVIDIA parts (DLSS, Streamline, MFG-Unlocker, Reflex) do nothing on an AMD card; use FSR.
 
 Download `vodka-win64.zip` and `SHA256SUMS.txt` from the same release. Compare the listed hash with the output of `Get-FileHash -Algorithm SHA256 .\vodka-win64.zip`, then extract the ZIP to a writable folder outside your game directory.
 

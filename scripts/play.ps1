@@ -12,6 +12,8 @@ remembered in play.txt beside vodka.exe.
 series-x (default) or series-s. Series S needs less card memory.
 .PARAMETER Resolution
 The output size, such as 1920x1080 or 2560x1440. Default: the game's own (4K on Series X).
+.PARAMETER FrameRate
+The frame rate cap. Default 60 (the game's own is 30).
 .EXAMPLE
 .\play.ps1 -Game 'D:\Games\MyGame'
 #>
@@ -19,7 +21,8 @@ The output size, such as 1920x1080 or 2560x1440. Default: the game's own (4K on 
 param(
     [string]$Game,
     [ValidateSet('series-x', 'series-s')] [string]$Console = 'series-x',
-    [string]$Resolution
+    [string]$Resolution,
+    [ValidateRange(20, 240)] [int]$FrameRate = 60
 )
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
@@ -43,6 +46,7 @@ if ($need) {
 
 if (-not $env:LARP_FSR_PATH) { $env:LARP_FSR_PATH = Join-Path $here 'fsr' }
 if ($Resolution) { $env:LARP_RESOLUTION = $Resolution }
+if (-not $env:LARP_FRAME_RATE) { $env:LARP_FRAME_RATE = "$FrameRate" }
 Write-Host 'Starting. The first start compiles shaders and pipelines: 10 to 25 minutes at the start screen.'
 Write-Host 'If the game closes during that first start, run this again: what was compiled is kept.'
 & $exe run $Game --execute --console $Console
