@@ -997,6 +997,9 @@ pub fn prepare_shaders(
                 match larp_hle::modules::d3d12x::warm_container(bytes) {
                     Ok(shader) => {
                         ok_count.fetch_add(1, Ordering::Relaxed);
+                        if let Some(dir) = std::env::var_os("LARP_PREPARE_SAVE") {
+                            let _ = std::fs::write(std::path::Path::new(&dir).join(format!("{hash}.dxil")), &shader.dxil);
+                        }
                         if let Some((h, stub_ps)) = device {
                             note(format!("begin {hash} {:?}\n", shader.stage));
                             let made = match shader.stage {

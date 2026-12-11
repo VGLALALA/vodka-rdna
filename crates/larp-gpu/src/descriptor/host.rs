@@ -264,7 +264,12 @@ pub(crate) fn probe_view_limit() {
             };
             made.is_ok()
         };
-        let views = if fits(UNCAPPED_VIEWS) {
+        // 1,000,000 views unless `LARP_UNCAPPED_VIEWS=1`, as larp's AMD builds: the replacement
+        // shaders have that heap's slots built in (with 2,097,152 on AMD, lighting and ray
+        // traced shadows read other slots and the world was black), and `amdxc64` crashed
+        // compiling the ray tracing resolve programs translated for the larger heap.
+        let uncapped = std::env::var("LARP_UNCAPPED_VIEWS").is_ok_and(|v| v.trim() == "1");
+        let views = if uncapped && fits(UNCAPPED_VIEWS) {
             UNCAPPED_VIEWS
         } else {
             PORTABLE_VIEWS

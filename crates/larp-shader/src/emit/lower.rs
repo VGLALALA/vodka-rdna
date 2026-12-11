@@ -9625,7 +9625,7 @@ impl<'a> Lower<'a> {
         // Use a dedicated non-uniform handle so AMD's `amdxc64` never merges
         // `getDimensions` with a uniform load handle (null read at 0x8, +0x861b9f).
         self.note_slot(&src);
-        let h = self.size_view_handle(site, &src, props)?;
+        let h = self.size_view_handle(site, &src, props, image.is_none())?;
         let c = self.cur;
         let i32t = self.s.t.i32;
         let dims = self.s.m.named_struct("dx.types.Dimensions", vec![i32t; 4]);
@@ -10011,7 +10011,14 @@ impl<'a> Lower<'a> {
         site: Site,
         src: &Source,
         props: (u32, u32),
+        buffer: bool,
     ) -> Result<V, Why> {
+        // As larp has it: a buffer's size query only, and not one of a waterfall loop's
+        // loads. With every loaded view's size query on a handle of its own, `amdxc64`
+        // crashed compiling the ray tracing resolve programs (`+0xe8f875`, RX 7900 XTX).
+        if !buffer || self.x.res.waterfall.loads.contains(&site) {
+            return self.handle(site, src, false, props);
+        }
         if let Source::Loaded { load, first } = src {
             let index = self.heap_index(*load, *first, false)?;
             let index = self.listed(src, index, false, props);

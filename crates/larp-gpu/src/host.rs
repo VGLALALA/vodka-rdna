@@ -1716,7 +1716,10 @@ fn create() -> windows::core::Result<Host> {
             .is_ok()
         {
             tracing::info!(min = o1.WaveLaneCountMin, max = o1.WaveLaneCountMax, "host device: wave lanes");
-            larp_shader::emit::set_host_max_wave(o1.WaveLaneCountMax);
+            // `LARP_HOST_WAVE=32`: translate as for a host of 32-lane waves (the forms tested
+            // on NVIDIA), on a host that also runs waves of 64 (AMD).
+            let asked = std::env::var("LARP_HOST_WAVE").ok().and_then(|v| v.trim().parse::<u32>().ok());
+            larp_shader::emit::set_host_max_wave(asked.filter(|w| *w == 32 || *w == 64).unwrap_or(o1.WaveLaneCountMax));
         }
         let messages = debug
             .then(|| device.cast::<ID3D12InfoQueue>().ok())
