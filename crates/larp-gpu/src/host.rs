@@ -1754,6 +1754,20 @@ fn create() -> windows::core::Result<Host> {
                 "NVIDIA float forms enabled (LARP_HOST_FLOAT: FMax/FMin, med3 clamp, legacy_mul)"
             );
         }
+        let amd = adapter
+            .as_ref()
+            .and_then(|a| a.GetDesc1().ok())
+            .is_some_and(|d| d.VendorId == 0x1002);
+        larp_shader::emit::set_host_amd(amd);
+        if amd {
+            tracing::info!(
+                bvh_fences = larp_shader::emit::bvh_fences_enabled(),
+                heap_first_lane = larp_shader::emit::heap_first_lane_enabled(),
+                coherent_views = larp_shader::emit::coherent_views_enabled(),
+                no_live_quads = larp_shader::emit::no_live_quads(),
+                "host device: AMD card, its workarounds are on"
+            );
+        }
         tracing::info!("host device: D3D12 device made");
         // Before anything else has a static sampler (larpcity/larp #1858 + #3431).
         crate::pipeline::samplers::prime(&device);

@@ -118,6 +118,10 @@ impl Pending {
             return;
         }
         let host = || match &self.base {
+            _ if crashes_amd(&self.shaders) => {
+                tracing::info!(pipeline = %self.key, "pipeline: left out, its shader crashes AMD's compiler (LARP_AMD_GLASS_PREPASS=1 makes it)");
+                None
+            }
             None => HostPipeline::new(&self.shaders, self.graphics.as_deref(), false),
             Some(base) => {
                 let made = HostPipeline::new(&self.shaders, base.graphics.as_deref(), true);
@@ -1554,6 +1558,15 @@ fn total_ram_gib() -> Option<u64> {
     memory_status().filter(|m| m.ull_total_phys > 0).map(|m| m.ull_total_phys >> 30)
 }
 
+/// Whether one of `shaders` is the breakable-glass alpha prepass on an AMD card: `amdxc64`
+/// crashes compiling it on RX 9000 cards (from larpcity/larp).
+fn crashes_amd(shaders: &[Arc<Shader>]) -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    larp_shader::emit::host_is_amd()
+        && shaders.iter().any(|s| s.hash == "cad3ecfdcdcf2a7d")
+        && *ON.get_or_init(|| std::env::var_os("LARP_AMD_GLASS_PREPASS").is_none_or(|v| v != "1"))
+}
+
 /// The most pipeline workers a PC's physical memory lets compile concurrently
 /// (~400–600 MB driver working set each; 32 GiB capped at 8 so PCs with
 /// background apps open do not exhaust physical RAM and thrash the pagefile, #239).
@@ -1598,10 +1611,14 @@ fn worker_count() -> (usize, usize) {
         Some(n) => n.parse::<usize>().ok().map(|v| v.clamp(1, 32)),
         None => None,
     };
-    let (workers, while_held) = match asked {
+    let (mut workers, mut while_held) = match asked {
         Some(n) => (n, n),
         None => (default_workers_for(logical, ram_gib), hold_workers_for(logical, ram_gib)),
     };
+    // AMD's compiler (`amdxc64`) crashed with more at once (larp #208).
+    if asked.is_none() && larp_shader::emit::host_is_amd() {
+        (workers, while_held) = (workers.min(8), while_held.min(8));
+    }
     tracing::info!(workers, while_held, logical, ram_gib = ?ram_gib, "host pipeline workers: started");
     (workers, while_held)
 }
