@@ -2815,6 +2815,14 @@ fn amd_switch(name: &str) -> bool {
     }
 }
 
+/// `LARP_PLAIN_INTS`: bit fields, 24-bit multiply-adds and high products as shifts, masks and
+/// 64-bit multiplies (as larp writes them), not as `Ubfe`, `Ibfe`, `UMad`, `IMad`, `UMul`
+/// and `IMul`: with those, `amdxc64` crashed compiling the ray tracing resolve programs
+/// (`+0xe8f875`, a write to `0x2000000c`; RX 7900 XTX).
+pub fn plain_ints_enabled() -> bool {
+    amd_switch("LARP_PLAIN_INTS")
+}
+
 /// `LARP_COHERENT_VIEWS` (larp #1119): the UAVs of a compute program that hands data between
 /// its threads over group barriers are globally coherent. The console runs a group on one
 /// CU; an AMD host runs it on a WGP, two CUs with separate vector caches.
@@ -5938,7 +5946,7 @@ impl<'a> Lower<'a> {
     /// does: the shift is arithmetic then.
     fn bfe(&mut self, a: V, off: V, width: V, signed: bool) -> V {
         let c = self.cur;
-        if let Some(w) = self.s.m.int_value(width) {
+        if let Some(w) = self.s.m.int_value(width).filter(|_| !plain_ints_enabled()) {
             let w = w as u32;
             if w == 0 {
                 return self.s.m.i32(0);
@@ -6227,6 +6235,17 @@ impl<'a> Lower<'a> {
     /// The high dword of a 32 Ã— 32-bit product.
     fn mul_hi(&mut self, a: V, b: V, signed: bool) -> V {
         let c = self.cur;
+        if plain_ints_enabled() {
+            let i64t = self.s.m.int(64);
+            let ext = if signed { Cast::SExt } else { Cast::ZExt };
+            let a = self.s.m.cast(c, ext, a, i64t);
+            let b = self.s.m.cast(c, ext, b, i64t);
+            let m = self.s.m.bin(c, Bin::Mul, a, b);
+            let k32 = self.s.m.int_const(i64t, 32);
+            let hi = self.s.m.bin(c, Bin::LShr, m, k32);
+            self.s.flags |= flags::INT64;
+            return self.s.m.cast(c, Cast::Trunc, hi, self.s.t.i32);
+        }
         let i32t = self.s.t.i32;
         let pair = self.s.m.named_struct("dx.types.twoi32", vec![i32t; 2]);
         let opcode = if signed { 41 } else { 42 };
@@ -13055,15 +13074,13 @@ impl<'a> Lower<'a> {
                 let (off, width) = (k(self, 0), k(self, 24));
                 let a = self.bfe(a, off, width, signed);
                 let b = self.bfe(b, off, width, signed);
-                let opcode = if signed { 48 } else { 49 };
-                self.s.op(
-                    c,
-                    "tertiary.i32",
-                    Attr::ReadNone,
-                    self.s.t.i32,
-                    opcode,
-                    &[a, b, d],
-                )
+                if plain_ints_enabled() {
+                    let m = self.s.m.bin(c, Bin::Mul, a, b);
+                    self.s.m.bin(c, Bin::Add, m, d)
+                } else {
+                    let opcode = if signed { 48 } else { 49 };
+                    self.s.op(c, "tertiary.i32", Attr::ReadNone, self.s.t.i32, opcode, &[a, b, d])
+                }
             }
             "v_min3_i32" | "v_max3_i32" | "v_min3_u32" | "v_max3_u32" | "v_med3_i32"
             | "v_med3_u32" => {

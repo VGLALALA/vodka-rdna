@@ -117,6 +117,7 @@ impl Pending {
         if self.made.get().is_some() {
             return;
         }
+        let _traced = Traced::begin(&self.key, &self.shaders);
         let host = || match &self.base {
             _ if crashes_amd(&self.shaders) => {
                 tracing::info!(pipeline = %self.key, "pipeline: left out, its shader crashes AMD's compiler (LARP_AMD_GLASS_PREPASS=1 makes it)");
@@ -1556,6 +1557,34 @@ fn memory_status() -> Option<MemoryStatusEx> {
 /// Installed physical RAM in GiB (rounded down), or `None` if unavailable.
 fn total_ram_gib() -> Option<u64> {
     memory_status().filter(|m| m.ull_total_phys > 0).map(|m| m.ull_total_phys >> 30)
+}
+
+/// `LARP_PIPELINE_TRACE=<file>`: a line as each pipeline's making begins and one as it ends,
+/// written through at once. After a crash of the driver's compiler, the pipelines that began
+/// and did not end are the ones it may have crashed on.
+struct Traced<'a>(Option<(&'static std::fs::File, &'a str)>);
+
+impl<'a> Traced<'a> {
+    fn begin(key: &'a str, shaders: &[Arc<Shader>]) -> Traced<'a> {
+        static FILE: OnceLock<Option<std::fs::File>> = OnceLock::new();
+        let file = FILE.get_or_init(|| {
+            std::env::var_os("LARP_PIPELINE_TRACE").and_then(|path| std::fs::File::create(path).ok())
+        });
+        if let Some(mut file) = file.as_ref() {
+            use std::io::Write;
+            let _ = file.write_all(format!("begin {key} {:?} {shaders:?}\n", std::thread::current().id()).as_bytes());
+        }
+        Traced(file.as_ref().map(|file| (file, key)))
+    }
+}
+
+impl Drop for Traced<'_> {
+    fn drop(&mut self) {
+        if let Some((mut file, key)) = self.0 {
+            use std::io::Write;
+            let _ = file.write_all(format!("end {key}\n").as_bytes());
+        }
+    }
 }
 
 /// Whether one of `shaders` is the breakable-glass alpha prepass on an AMD card: `amdxc64`

@@ -965,14 +965,40 @@ pub fn prepare_shaders(
     let skip_count = AtomicUsize::new(0);
     let progress_lock = Mutex::new(());
 
+    // For finding a program the driver's compiler crashes on: `LARP_PIPELINE_TRACE=<file>`
+    // notes each program as its pipeline is begun and made, `LARP_PREPARE_ONLY=<hash>,...`
+    // takes only those programs.
+    let trace = std::env::var_os("LARP_PIPELINE_TRACE").and_then(|path| std::fs::File::create(path).ok());
+    let only: Vec<String> = std::env::var("LARP_PREPARE_ONLY")
+        .map(|v| v.split(',').map(|h| h.trim().to_ascii_lowercase()).filter(|h| !h.is_empty()).collect())
+        .unwrap_or_default();
+    let name = |bytes: &[u8]| {
+        let h = blake3::hash(bytes);
+        format!("{:016x}", u64::from_be_bytes(h.as_bytes()[..8].try_into().expect("8 bytes")))
+    };
+    let note = |line: String| {
+        if let Some(mut file) = trace.as_ref() {
+            let _ = file.write_all(line.as_bytes());
+        }
+    };
     let prepare = |batch: &[Vec<u8>]| {
         let next = AtomicUsize::new(0);
         pool(threads.min(batch.len()), device.as_ref(), |device| {
             while let Some(bytes) = batch.get(next.fetch_add(1, Ordering::Relaxed)) {
+                let hash = name(bytes);
+                if !only.is_empty() && !only.contains(&hash) {
+                    done.fetch_add(1, Ordering::Relaxed);
+                    continue;
+                }
+                // `LARP_PREPARE_SAVE=<folder>`: the containers taken, as files, to prepare again alone.
+                if let Some(dir) = std::env::var_os("LARP_PREPARE_SAVE") {
+                    let _ = std::fs::write(std::path::Path::new(&dir).join(format!("{hash}.bin")), bytes);
+                }
                 match larp_hle::modules::d3d12x::warm_container(bytes) {
                     Ok(shader) => {
                         ok_count.fetch_add(1, Ordering::Relaxed);
                         if let Some((h, stub_ps)) = device {
+                            note(format!("begin {hash} {:?}\n", shader.stage));
                             let made = match shader.stage {
                                 HwStage::Vs => h.pipeline(&shader, stub_ps).map(drop),
                                 HwStage::Cs => h.compute_pipeline(&shader).map(drop),
@@ -980,6 +1006,7 @@ pub fn prepare_shaders(
                                 _ => host::stub_vs(&shader)
                                     .and_then(|vs| h.pipeline(&vs, &shader).map(drop)),
                             };
+                            note(format!("end {hash} {}\n", if made.is_ok() { "ok" } else { "refused" }));
                             if made.is_ok() {
                                 pipe_count.fetch_add(1, Ordering::Relaxed);
                             }
