@@ -83,6 +83,10 @@ VODKA never checked for an AMD card, so none of the workarounds larp's AMD build
 - **View heaps of 1,000,000 views** (`LARP_UNCAPPED_VIEWS=1` for the larger heap). The replacement shaders have that heap's slots built in; with the larger heap on AMD, larp's AMD builds found the world black.
 - **Tools**: `LARP_FRAMETIMES=<file>` writes every time between presents; `LARP_PIPELINE_TRACE`, `LARP_PREPARE_ONLY` and `LARP_PREPARE_SAVE` find a shader the driver's compiler crashes on.
 
+### Testing indirect lighting dispatches
+
+For GPU hangs around indirect lighting work, set `$env:LARP_GUARD_RT_DISPATCH = '1'` before launch. This routes 21 selected compute programs through the existing GPU argument clamp. It adds a compute pass and can drop invalid or over-budget work. Check the log for `RT lighting dispatch guard recorded` and compare the same save with the variable unset. This diagnostic option is off by default and does not address invalid memory references.
+
 ## Requirements
 
 - **An AMD Radeon card** with Direct3D 12, Shader Model 6.6 and hardware ray tracing. Tested on an RX 7900 XTX only. On NVIDIA, use [VODKA](https://github.com/skuza-oss/vodka) itself.
@@ -117,6 +121,12 @@ $env:LARP_FRAME_RATE = '60'
 
 Run `.\vodka.exe config` to see the active data and cache paths. On Windows they default to `%LOCALAPPDATA%\larp\data` and `%LOCALAPPDATA%\larp\cache`. Set `LARP_DATA_DIR` and `LARP_CACHE_DIR` to use other locations outside the source checkout.
 
+### Selecting the FSR frame generation provider
+
+Set `$env:LARP_FSR_FG_VERSION = '3.1'` before launching to try a different interpolation provider without changing the FSR upscaler. The first matching version in the FidelityFX list wins. You can also specify an exact version such as `3.1.6`. Check the frame generation context line in the log for the version actually used.
+
+This option does not enable frame generation. Enable FSR 2× in F10 to test it. If the requested provider is unavailable or refuses creation, the runtime logs a warning and uses the SDK default. Unset the variable or set it to `default` to restore automatic selection.
+
 ### Native DLSS Frame Generation on RTX 20/30/40/50 (Built-in MFG-Unlocker)
 
 On NVIDIA RTX GPUs (including RTX 20/30/40 series), the launcher integrates [Universal MFG-Unlocker v1.7.3](https://github.com/dashdogy/MFG-Unlocker) directly alongside NVIDIA Streamline so you get **native DLSS Frame Generation (2×–4×) + NVIDIA Reflex** with much higher visual quality than FSR Frame Generation:
@@ -132,6 +142,12 @@ reflex = on
 `upscaler_mode` takes `native` (DLAA: full resolution, Series X only), `ultra quality`, `quality`, `balanced`, `performance` or `ultra performance`.
 
 FSR is also available for both upscaler and frame generator (`frame_generator = fsr`, `frame_generation = 2x`). The benchmark figures below count native rendered frames with frame generation disabled.
+
+### Optional frame pacing
+
+Set `$env:LARP_EVEN_PACING = '1'` before starting the game to try steadier frame starts after a missed tick. This keeps the selected cap. When using FSR 2×, the presentation thread also checks the first generated frame's GPU fence before scheduling the original frame. A late fence can delay the second presentation, so compare latency and displayed frame times as well as FPS.
+
+The default is off. Remove the variable and restart to compare against the original timing.
 
 ### PC Setup
 
