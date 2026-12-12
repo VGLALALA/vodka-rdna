@@ -567,8 +567,12 @@ static TITLE_FRAMES: AtomicU64 = AtomicU64::new(0);
 static FAILED: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
 static NO_INPUTS: AtomicU64 = AtomicU64::new(0);
 static NO_CAMERA: AtomicU64 = AtomicU64::new(0);
+/// Presents of the title after a stall or hitch ([`crate::fgcadence`]).
+static UNSTEADY: AtomicU64 = AtomicU64::new(0);
 static STEPPED_ASIDE: AtomicU64 = AtomicU64::new(0);
 static RESETS: AtomicU64 = AtomicU64::new(0);
+/// Of those, camera jumps the title did not mark ([`camera_cut`]).
+static CUTS: AtomicU64 = AtomicU64::new(0);
 static LATE: AtomicU64 = AtomicU64::new(0);
 static DROPPED: AtomicU64 = AtomicU64::new(0);
 static COPIED: AtomicU64 = AtomicU64::new(0);
@@ -907,6 +911,26 @@ impl View {
         let row = |i: usize, sign: f64| [0, 1, 2].map(|j| (self.to_world[i][j] * sign) as f32);
         [row(0, 1.0), row(1, 1.0), row(2, -1.0), row(3, 1.0)]
     }
+
+    /// Whether this camera is a cut from `earlier`'s ([`camera_cut`]).
+    fn discontinuity_from(&self, earlier: &View) -> bool {
+        camera_cut(self.axes(), self.fov, earlier.axes(), earlier.fov)
+    }
+}
+
+/// Whether a camera of `axes` (right, up, forward, position) and vertical
+/// field of view `fov` is a cut from one of `earlier` and `earlier_fov`:
+/// an axis turned by more than a third of the field of view (0.15 to 0.45
+/// rad), moved more than 5 units or zoomed by more than 15%. Nothing of the
+/// frame before is generated from across a cut.
+/// Adapted from larp-nomesh-patch (`View::discontinuity_from`), GPL-3.0.
+fn camera_cut(axes: [[f32; 3]; 4], fov: f32, earlier: [[f32; 3]; 4], earlier_fov: f32) -> bool {
+    let angle = (fov.min(earlier_fov) * 0.35).clamp(0.15, 0.45);
+    let min_dot = angle.cos();
+    let turned = (0..3).any(|i| (0..3).map(|j| axes[i][j] * earlier[i][j]).sum::<f32>() < min_dot);
+    let moved = (0..3).map(|j| (axes[3][j] - earlier[3][j]).powi(2)).sum::<f32>() > 25.0;
+    let zoomed = (fov / earlier_fov - 1.0).abs() > 0.15;
+    turned || moved || zoomed
 }
 
 /// A list of ours and its allocator, and our fence's value behind its
@@ -983,6 +1007,8 @@ struct Presenting {
     anew: bool,
     /// The time between the title's last two presents.
     step: Duration,
+    /// The title's present cadence, which sets `interval`.
+    cadence: crate::fgcadence::Cadence,
     failures: u32,
 }
 
@@ -1016,8 +1042,17 @@ impl Presenting {
             earlier: None,
             anew: true,
             step: Duration::from_micros(33_333),
+            cadence: crate::fgcadence::Cadence::default(),
             failures: 0,
         })
+    }
+
+    /// The cadence is learned again from the title's next presents.
+    fn reset_cadence(&mut self) {
+        self.cadence = crate::fgcadence::Cadence::default();
+        self.last = None;
+        self.interval = Duration::from_micros(33_333);
+        self.step = self.interval;
     }
 
     fn reap(&mut self) -> u64 {
@@ -1102,9 +1137,28 @@ impl Presenting {
             self.swap_chain.GetBuffer::<ID3D12Resource>(index)
         };
         let Ok(back) = back else { return };
-        let (size, format) = self.window;
-        // Copied where it has the window's size, drawn stretched where not.
-        let whole = [pictures.made_for.0, pictures.made_for.1] == size;
+        let (_, format) = self.window;
+        // The back buffer's own size, not the one asked at the last resize:
+        // a copy of a picture into a larger buffer fills only its top left.
+        // SAFETY: a live resource.
+        let desc = unsafe { back.GetDesc() };
+        let size = [u32::try_from(desc.Width).unwrap_or(u32::MAX), desc.Height];
+        let picture = [pictures.made_for.0, pictures.made_for.1];
+        // Copied where it has the buffer's size, drawn in the part of the
+        // picture's shape where not (the rest cleared: bars).
+        let whole = picture == size;
+        let viewport = if whole { None } else { crate::planes::fit_viewport(size, picture) };
+        if !whole {
+            static SAID: AtomicBool = AtomicBool::new(false);
+            if !SAID.swap(true, Relaxed) {
+                tracing::info!(
+                    picture = format_args!("{}x{}", picture[0], picture[1]),
+                    back_buffer = format_args!("{}x{}", size[0], size[1]),
+                    viewport = ?viewport.map(|v| [v.TopLeftX, v.TopLeftY, v.Width, v.Height]),
+                    "frame generation: pictures drawn into a back buffer of another size (said once)"
+                );
+            }
+        }
         // The layer's panel over the picture, if one shows: its buffer.
         let mut panel = None;
         let ran = self.run(host, |list| {
@@ -1127,10 +1181,14 @@ impl Presenting {
                 if !whole || !pictures.over.is_empty() {
                     to(&mut state, D3D12_RESOURCE_STATE_RENDER_TARGET);
                     if !whole {
-                        crate::planes::record(host, list, &back, size, format, source, DXGI_FORMAT(pictures.made_for.2), false);
+                        if viewport.is_some() {
+                            list.ClearRenderTargetView(host.rtv(0, Some(&back), None), &[0.0, 0.0, 0.0, 1.0], None);
+                        }
+                        let viewed = DXGI_FORMAT(pictures.made_for.2);
+                        crate::planes::record_in(host, list, &back, size, format, source, viewed, false, viewport);
                     }
                     for (plane, viewed) in &pictures.over {
-                        crate::planes::record(host, list, &back, size, format, plane, *viewed, true);
+                        crate::planes::record_in(host, list, &back, size, format, plane, *viewed, true, viewport);
                     }
                 }
                 if crate::overlay::shown() {
@@ -1194,6 +1252,22 @@ impl Presenting {
             self.pictures.as_ref().filter(|p| p.made_for == key && p.generated.len() == count && p.over_for == over_for)
         {
             return Some(p.clone());
+        }
+        // Another size or count: the old pictures go once every list of
+        // ours that names them has run, before the new ones are made (both
+        // sets at once on the card at 4K is what a resize ran out of).
+        // Adapted from larp-nomesh-patch (prestream-pressure-fg-lifetime).
+        if self.pictures.as_ref().is_some_and(|p| p.made_for != key || p.generated.len() != count) {
+            self.wait();
+            self.pictures = None;
+            self.reap();
+            self.anew = true;
+            self.earlier = None;
+            tracing::info!(
+                picture = format_args!("{}x{} format {}", size[0], size[1], format.0),
+                generated = count,
+                "frame generation: pictures made again for another size or mode; history reset"
+            );
         }
         let desc = D3D12_RESOURCE_DESC {
             Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
@@ -1332,6 +1406,7 @@ fn switch(
             p.anew = true;
             p.earlier = None;
             p.failures = 0;
+            p.reset_cadence();
         }
         None => {
             // Of frames before it was on, and maybe of one long before.
@@ -1411,7 +1486,21 @@ pub(crate) fn present(
     let generator = target.0;
     let Some(p) = presenting.as_mut() else { return false };
     if p.swap_chain != *swap_chain {
+        // A new swap chain: nothing of the old one's is shown on it, and
+        // the feature is made again for it.
+        p.wait();
+        DROPPED.fetch_add(p.waiting.len() as u64, Relaxed);
+        p.waiting.clear();
+        p.pace_anchor = None;
+        if let Some(old) = p.feature.take() {
+            p.retire(Box::new(old));
+        }
+        p.refused = None;
         p.swap_chain = swap_chain.clone();
+        p.anew = true;
+        p.earlier = None;
+        p.reset_cadence();
+        tracing::info!("frame generation: another swap chain; the feature is made again and history reset");
     }
     // What still waits is shown in the window as it was when it was made.
     p.catch_up(host);
@@ -1420,13 +1509,22 @@ pub(crate) fn present(
     p.window = (window, format);
     TITLE_FRAMES.fetch_add(1, Relaxed);
     let now = Instant::now();
-    if let Some(last) = p.last.replace(now) {
-        p.step = now.duration_since(last);
-        // Half the last step and half the one before: one long frame does
-        // not double the next frame's steps.
-        let step = p.step.clamp(Duration::from_millis(4), Duration::from_millis(100));
-        p.interval = (p.interval + step) / 2;
-    }
+    // The pace: the mean of the last step and the one before, never longer
+    // than the last; a stall or a hitch is not generated to
+    // ([`crate::fgcadence`]).
+    let steady = match p.last.replace(now) {
+        Some(last) => {
+            p.step = now.duration_since(last);
+            match p.cadence.observe(p.step) {
+                Some(interval) => {
+                    p.interval = interval;
+                    true
+                }
+                None => false,
+            }
+        }
+        None => true,
+    };
     let inputs = held(&SUBMITTED).take();
     // Why this frame is presented as it is, if it is.
     let aside = |p: &mut Presenting, counter: &AtomicU64| {
@@ -1437,6 +1535,18 @@ pub(crate) fn present(
     };
     if plain {
         return aside(p, &STEPPED_ASIDE);
+    }
+    if !steady {
+        static SAID: AtomicBool = AtomicBool::new(false);
+        if !SAID.swap(true, Relaxed) {
+            tracing::info!(
+                step_ms = p.step.as_secs_f64() * 1000.0,
+                paced_ms = p.interval.as_secs_f64() * 1000.0,
+                "frame generation: a stall or hitch in the title's presents; such frames are presented as they are \
+                 and the generation starts anew after (said once; counted)"
+            );
+        }
+        return aside(p, &UNSTEADY);
     }
     let Some(inputs) = inputs else { return aside(p, &NO_INPUTS) };
     let Some(view) = inputs.camera.as_ref().and_then(|camera| View::of(camera, &inputs)) else {
@@ -1479,17 +1589,35 @@ pub(crate) fn present(
     if p.refused == Some(wanted) {
         return aside(p, failed);
     }
+    if p.feature.as_ref().is_some_and(|f| f.made_for != wanted) {
+        // The old feature goes before the new one is made: once every list
+        // that names it has run.
+        p.wait();
+        p.feature = None;
+        p.reap();
+        p.anew = true;
+        p.earlier = None;
+    }
     let Some(pictures) = p.pictures_for(size, format, each as usize, over) else {
         give_up(generator, format_args!("no textures for the generated frames"));
         return aside(p, failed);
     };
-    let reset = p.anew || inputs.reset || p.earlier.is_none();
     let mut feature = p.feature.clone().filter(|f| f.made_for == wanted);
+    // A cut the title does not mark as one (a camera jump) resets too.
+    let cut = p.earlier.as_ref().is_some_and(|earlier| view.discontinuity_from(earlier));
+    if cut {
+        CUTS.fetch_add(1, Relaxed);
+        static SAID: AtomicBool = AtomicBool::new(false);
+        if !SAID.swap(true, Relaxed) {
+            tracing::info!("frame generation: a camera jump not marked by the title; the generation starts anew (said once; counted)");
+        }
+    }
+    let reset = p.anew || inputs.reset || p.earlier.is_none() || feature.is_none() || cut;
     let mut made = None;
     // Why the generation failed, if it did.
     let mut failure: Option<String> = None;
     let swap_chain = p.swap_chain.as_raw();
-    let frame_ms = p.step.as_secs_f32() * 1000.0;
+    let frame_ms = crate::fgcadence::clamp_step(p.step).as_secs_f32() * 1000.0;
     let ran = p.run(host, |list| {
         if feature.is_none() {
             made = Some(make_feature(wanted).map(Arc::new));
@@ -2034,6 +2162,7 @@ pub(crate) fn before_resize() {
     p.pace_anchor = None;
     p.anew = true;
     p.earlier = None;
+    p.reset_cadence();
     p.wait();
 }
 
@@ -2114,8 +2243,9 @@ pub(crate) fn report(frames: f64) {
     tracing::debug!(
         "  frame generation {}: per second {:.1} frames generated by DLSS and {:.1} by FSR, {:.1} presented by \
          it, {:.1} of the title's frames; per frame of the title {:.2} input copies, {:.2} presented as they are \
-         for no submitted dispatch, {:.2} for no camera, {:.2} read back at once, {:.2} failed with DLSS and \
-         {:.2} with FSR (generation, feature or list), {:.2} resets, {:.2} of its own pictures shown late (the \
+         for no submitted dispatch, {:.2} for no camera, {:.2} for a stall or hitch, {:.2} read back at once, \
+         {:.2} failed with DLSS and \
+         {:.2} with FSR (generation, feature or list), {:.2} resets ({:.2} camera jumps), {:.2} of its own pictures shown late (the \
          next frame was there), {:.2} generated pictures let go; {} inputs of lists never submitted; since the \
          start {} FSR contexts made, {} input copy pairs",
         match (running(), generated_each()) {
@@ -2129,10 +2259,12 @@ pub(crate) fn report(frames: f64) {
         take(&COPIED) / frames,
         take(&NO_INPUTS) / frames,
         take(&NO_CAMERA) / frames,
+        take(&UNSTEADY) / frames,
         take(&STEPPED_ASIDE) / frames,
         take(&FAILED[dlss]) / frames,
         take(&FAILED[fsr]) / frames,
         take(&RESETS) / frames,
+        take(&CUTS) / frames,
         take(&LATE) / frames,
         take(&DROPPED) / frames,
         UNSUBMITTED.swap(0, Relaxed),
@@ -2143,7 +2275,23 @@ pub(crate) fn report(frames: f64) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Arc, COPY_SLOTS, CopySlot, copy_slot};
+    use super::{Arc, COPY_SLOTS, CopySlot, camera_cut, copy_slot};
+
+    #[test]
+    fn a_camera_jump_is_a_cut_and_a_step_is_not() {
+        // A camera at `at` turned by `yaw` about its up axis.
+        let camera = |at: [f32; 3], yaw: f32| {
+            let (s, c) = yaw.sin_cos();
+            [[c, 0.0, -s], [0.0, 1.0, 0.0], [s, 0.0, c], at]
+        };
+        let fov = 60f32.to_radians();
+        let old = camera([0.0; 3], 0.0);
+        assert!(!camera_cut(camera([0.1, 0.0, 0.0], 0.05), fov, old, fov));
+        assert!(camera_cut(camera([0.0; 3], 0.6), fov, old, fov));
+        assert!(camera_cut(camera([6.0, 0.0, 0.0], 0.0), fov, old, fov));
+        assert!(camera_cut(old, fov * 1.2, old, fov));
+        assert!(!camera_cut(old, fov * 1.05, old, fov));
+    }
 
     #[test]
     fn input_copy_pool_uses_only_idle_slots() {
