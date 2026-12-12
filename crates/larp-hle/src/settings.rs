@@ -76,8 +76,10 @@ impl Opt {
             When::Now | When::Reset if !live && self.def.target.in_block() => {
                 When::Start("no hook of the condition of the settings manager's update")
             }
-            When::Reset if matches!(self.def.target, Target::Upscaler | Target::UpscalerScale) && !larp_gpu::dlss::live() => {
-                When::Start("none of DLSS, FSR and XeSS is there, or no hook of the title's frame reset")
+            When::Reset if matches!(self.def.target, Target::Upscaler | Target::UpscalerScale) => {
+                static DEFER: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+                let defer = *DEFER.get_or_init(|| larp_core::switch::on("LARP_DEFER_UPSCALER_RESET"));
+                upscaler_when(larp_gpu::dlss::live(), defer)
             }
             w => w,
         }
@@ -1097,9 +1099,33 @@ fn thread() -> String {
     let id = unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() };
     format!("thread {id}")
 }
+
+/// The menu writes the new value to disk in all three cases. On affected
+/// cards avoid reallocating upscaler targets while frames are in flight.
+fn upscaler_when(live: bool, defer: bool) -> When {
+    if !live {
+        When::Start("none of DLSS, FSR and XeSS is there, or no hook of the title's frame reset")
+    } else if defer {
+        When::Start("upscaler changes deferred by LARP_DEFER_UPSCALER_RESET")
+    } else {
+        When::Reset
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn upscaler_reset_can_be_deferred_without_disabling_live_frame_generation() {
+        assert_eq!(upscaler_when(true, false), When::Reset);
+        assert!(matches!(upscaler_when(true, true), When::Start(_)));
+        assert!(matches!(upscaler_when(false, false), When::Start(_)));
+        assert!(matches!(upscaler_when(false, true), When::Start(_)));
+        let def = SETTINGS.iter().find(|s| s.key == "frame_generation").unwrap();
+        let opt = Opt { def, wanted: None, running: None, queued: None, title: None, env: None };
+        assert_eq!(opt.when(true), When::Now);
+    }
 
     #[test]
     fn the_output_settles_once_and_a_fallback_holds_at_later_applies() {
