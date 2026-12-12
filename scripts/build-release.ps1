@@ -208,6 +208,7 @@ $rootFiles = @('vodka.exe', 'vodka-launcher.exe', 'LICENSE', 'README.md', 'READM
 $subfolders = @{
     'scripts' = '^(get-runtimes\.ps1|shader-pack\.sha256)$'
     'licenses' = '^(D3D12MA-(LICENSE|NOTICES)|VI-Ultrawide-CREDITS)\.txt$'
+    'pipelines-list' = '^(created-pipelines\.bin|quad-pipelines\.txt)$'
 }
 $copies = [ordered]@{
     'LICENSE' = 'LICENSE'
@@ -220,6 +221,17 @@ $copies = [ordered]@{
     'licenses/D3D12MA-LICENSE.txt' = 'crates\larp-gpu\d3d12ma\LICENSE.txt'
     'licenses/D3D12MA-NOTICES.txt' = 'crates\larp-gpu\d3d12ma\NOTICES.txt'
     'licenses/VI-Ultrawide-CREDITS.txt' = 'crates\larp-ultrawide\CREDITS.txt'
+}
+# The list of the game's pipelines, when the owner put one in pipelines-list/ (not in the
+# repository; see pipelines-list/README.md): hashes and render state only. Its shaders
+# (created-shaders.bin) are game code and never shipped; prepare-shaders makes them locally.
+foreach ($name in @('created-pipelines.bin', 'quad-pipelines.txt')) {
+    if (Test-Path -LiteralPath (Join-Path $repo "pipelines-list\$name") -PathType Leaf) {
+        $copies["pipelines-list/$name"] = "pipelines-list\$name"
+    }
+}
+if (Test-Path -LiteralPath (Join-Path $repo 'pipelines-list\created-shaders.bin')) {
+    Write-Warning 'pipelines-list\created-shaders.bin holds the game''s own shaders: it is never shipped.'
 }
 
 # A release folder where someone installed runtimes or copied personal data is in use.

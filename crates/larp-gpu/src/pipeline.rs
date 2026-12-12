@@ -1053,9 +1053,27 @@ pub fn stacks_at_stall(dump: fn()) {
 }
 
 /// Keeps compiled host pipelines, and the list of the pipelines the title
-/// creates, in `dir` (a folder of the cache) across runs.
+/// creates, in `dir` (a folder of the cache) across runs. A cache with no
+/// list takes the one a release ships (`created::adopt_shipped`).
 pub fn use_pipeline_cache(dir: std::path::PathBuf) {
+    let adopted = created::adopt_shipped(&dir);
+    if !adopted.is_empty() {
+        tracing::info!(files = ?adopted, dir = %dir.display(), "pipelines: the shipped list of the title's creations is taken into the cache");
+    }
     blobs::use_pipeline_cache(dir);
+}
+
+/// The container hashes the list of the title's creations in `dir` names
+/// and its store lacks (`created::wanted_containers`): for
+/// `prepare-shaders` to find in the user's own game files.
+pub fn listed_containers_wanted(dir: &std::path::Path) -> std::collections::HashSet<String> {
+    created::wanted_containers(dir)
+}
+
+/// Stores containers found in the user's game files beside the list in
+/// `dir` (`created::store_containers`), by their hash as logged.
+pub fn store_listed_containers(dir: &std::path::Path, containers: &[(String, Vec<u8>)]) -> std::io::Result<()> {
+    created::store_containers(dir, containers)
 }
 
 /// The title's watchdog heartbeat is at `at` (`larp_loader::watchdog_heartbeat`):
