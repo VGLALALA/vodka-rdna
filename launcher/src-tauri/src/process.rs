@@ -1083,6 +1083,7 @@ mod tests {
         let tail = "unhandled exception 0xe06d7363 at KERNELBASE.dll+0xc569a (C++ .J = 0x887e0003 thrown)\ntitle said: D3D12 XDXR Error:";
         let message = diagnose_exit_code(Kind::Play, Some(0xE06D_7363_u32 as i32), tail);
         assert!(message.contains("0xE06D7363"), "{message}");
+        assert!(message.contains("reinstall it"), "{message}");
         assert!(message.contains("D3D12 XDXR Error:"), "{message}");
         let message = diagnose_exit_code(Kind::Play, Some(0xE06D_7363_u32 as i32), "");
         assert!(message.contains("Update your GPU driver"), "{message}");
