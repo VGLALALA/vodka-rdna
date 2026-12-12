@@ -1868,6 +1868,9 @@ fn create() -> windows::core::Result<Host> {
                 .and_then(|a| a.GetDesc1().ok())
                 .is_some_and(|d| larp_shader::emit::rdna2_device(d.DeviceId));
         larp_shader::emit::set_host_rdna2(rdna2);
+        if amd && let Some(d) = adapter.as_ref().and_then(|a| a.GetDesc1().ok()) {
+            crate::pipeline::set_glass_safe_device(d.DeviceId);
+        }
         if amd {
             tracing::info!(
                 rdna2,
