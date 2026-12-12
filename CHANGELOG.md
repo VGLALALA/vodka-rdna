@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.1.1 — the AMD GPU crash fix, sharper textures, ultrawide
+
+- **GPU crash fixed** (`0x887A0006` "GPU will not respond", seconds after the world loads and every few minutes in play): ray-tracing passes are skipped until the structures they read are built (ported from SousaTrashBin/larp 747eec1). A cold start that crashed 11 of 11 times now runs (3 of 3). `LARP_DROP_UNBUILT_RT=0` restores the old behaviour.
+- **Sharper textures under FSR**: the game's upscaler texture bias now reaches the GPU (it was dropped, so textures were 1-2 mip levels blurrier), and anisotropic samplers filter at 16x on AMD (Sousa 6827d49, a46b0a1).
+- **Clearer picture by default**: Series X profile on cards with 11 GB or more; the AMD preset is FSR Ultra Quality with sharpening 0.3.
+- **No dark outlines above trees** (larp PR #3535; on for AMD except RX 6000).
+- **Frame generation**: no more 5 fps lock (Anti-Lag 2 pauses while frame generation runs); no crash in AMD's frame generation library after a GPU reset.
+- **Ultrawide**: 5120x1440, 3840x1600, 3440x1440 and 2560x1080 in the Resolution list; the Ultrawide toggle no longer crashes at start.
+- AMD stability fixes from ReVictory-RDNA3 (sparse unmaps after copies, barrier scopes, ray-tracing index sizes). Contributions: FSR FG version choice (#6), even frame pacing (#7), RT dispatch guard (#8), all opt-in.
+
 ## 1.1.0 — AMD Anti-Lag 2
 
 - **AMD Anti-Lag 2** (`anti_lag` in F10 and settings.ini, `LARP_ANTI_LAG`, launcher option; on by default on Radeon, Adrenalin 24 or newer): the driver delays each game tick so input is read as late as the card allows. A port of AMD's Anti-Lag 2 SDK (MIT); frame generation presents are marked; paused while XeSS frame generation uses Intel XeLL.
