@@ -56,8 +56,9 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering::Acquire, Ordering::Relaxed, Ordering::Release};
 
 /// Bytes of a stripe: the heap's title range is cut into stripes of this
-/// size from address 0.
-const SPAN: usize = 64 << 10;
+/// size from address 0. Track page-sized writes independently at a cost
+/// of two u64 marks per 4 KiB (4 MiB per GiB of mapped heap).
+const SPAN: usize = 4 << 10;
 
 /// `LARP_HEAP_DIRECT=1` (opt-in, default off): whether the fed heap is requested
 /// in CPU-mapped card memory (`D3D12_HEAP_TYPE_GPU_UPLOAD`). Hosts without GPU
@@ -384,6 +385,27 @@ pub(super) fn line(frames: f64) {
 #[cfg(test)]
 mod tests {
     use super::{Marks, PENDING, SPAN, Verdict, mapped_heap_allowed, may_write};
+
+    #[test]
+    fn a_pending_page_does_not_block_the_rest_of_the_64k_region() {
+        const PAGE: usize = 4096;
+        let m = Marks::new(16 * PAGE);
+        m.sent([(0, 16 * PAGE as u64)].into_iter(), 1);
+        m.queued(0, 16);
+        assert_eq!(m.check(8, 16, 1, 1), Verdict::CopyPending);
+        for page in 1..16 {
+            assert_eq!(m.check(page * PAGE, page * PAGE + 16, 1, 1), Verdict::InPlace);
+        }
+
+        // An adjacent copy crosses the first page boundary. Its tail must
+        // wait for the combined copy even if both pieces share a submission.
+        m.queued(16, PAGE + 8);
+        assert_eq!(m.check(PAGE, PAGE + 8, 1, 1), Verdict::CopyPending);
+        assert_eq!(m.check(2 * PAGE, 2 * PAGE + 8, 1, 1), Verdict::InPlace);
+        m.sent([(0, (PAGE + 8) as u64)].into_iter(), 2);
+        assert_eq!(m.check(PAGE, PAGE + 8, 1, 2), Verdict::CopyPending);
+        assert_eq!(m.check(PAGE, PAGE + 8, 2, 2), Verdict::InPlace);
+    }
 
     #[test]
     fn a_pending_copy_keeps_the_stripe_queued() {

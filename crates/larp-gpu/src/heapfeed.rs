@@ -974,6 +974,10 @@ impl Feed {
     /// come from the same staging arena and touch contiguously in both upload
     /// offset and card-buffer destination.
     fn push_queued(&mut self, piece: Piece, at: u64, len: u64) {
+        // A successful merge can extend the copy into a previously idle stripe.
+        if self.direct != 0 {
+            direct::queued(at as usize, (at + len) as usize);
+        }
         let Piece { buffer, offset, data, arena } = piece;
         let room = if arena.is_some() { len.next_multiple_of(16) } else { len };
         let seq = next_seq();
@@ -995,9 +999,6 @@ impl Feed {
         }
         let was_empty = self.queued.is_empty();
         self.queued.push(Queued { seq, buffer, offset, arena, data: data as usize, at, len, pieces: 1, room });
-        if self.direct != 0 {
-            direct::queued(at as usize, (at + len) as usize);
-        }
         if was_empty {
             QUEUED.store(true, Ordering::Release);
         }
@@ -1058,6 +1059,10 @@ impl Feed {
         let len = byte_len as u64;
         let extend = self.queued.last_mut().and_then(|last| {
             let offset = staged_offset(last.at, last.len, last.room, at, len)?;
+            if self.direct != 0 && offset + len > last.len {
+                // Reusing staging padding also extends the pending destination.
+                direct::queued((last.at + last.len) as usize, (at + len) as usize);
+            }
             last.len = last.len.max(offset + len);
             Some((last.data + offset as usize) as *mut u8)
         });
