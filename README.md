@@ -47,6 +47,10 @@ Upscaling, frame generation and the other settings are in the in-game **F10** me
 
 **If something goes wrong**, open an [issue](https://github.com/VGLALALA/vodka-rdna/issues) with your card, driver version and `crashes.log` from the title's folder in that `data` folder.
 
+### Experimental RT lighting comparison
+
+If a DRED trace repeatedly stops in the lighting shaders `3592426e3e9142d8` or `b58eb3ca6ee46427`, see the [local RT pack comparison](scripts/rt-variants.md). It requires the external sources and DXC. The normal download, verified stock pack and defaults stay unchanged.
+
 ## Community
 
 - Discord: [discord.gg/UbvZsSkxz](https://discord.gg/UbvZsSkxz)
