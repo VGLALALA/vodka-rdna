@@ -2635,6 +2635,7 @@ function renderConsole(): string {
           <button type="button" class="btn sm" id="copy-logs-btn" data-action="copy-logs">${icons.copy}<span>Copy</span></button>
           <button type="button" class="btn sm" data-action="clear-logs">Clear</button>
           <button type="button" class="btn sm" data-action="open-logs">${icons.folder}<span>Open Logs Folder</span></button>
+          <button type="button" class="btn sm" data-action="zip-logs" title="Zips launcher.log, the newest boot-*.err, crashes.log, settings.ini and your PC specs onto the Desktop, with your Windows user name hidden. Nothing is uploaded.">${icons.folder}<span>Zip Logs for a Report</span></button>
         </div>
       </div>
       <div class="console-surface">
@@ -3681,6 +3682,11 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
     case 'open-logs':
       await invoke<void>('open_logs')
       break
+    case 'zip-logs': {
+      const path = await invoke<string>('zip_logs', { config })
+      setNotice(`Report zip saved: ${path}. Attach it to your GitHub issue (nothing was uploaded).`)
+      break
+    }
     case 'open-link':
       await invoke<void>('open_link', { name: triggerBtn?.dataset.link ?? '' })
       break
