@@ -126,6 +126,12 @@ Set `$env:LARP_FSR_FG_VERSION = '3.1'` before launching to try a different inter
 
 This option does not enable frame generation. Enable FSR 2× in F10 to test it. If the requested provider is unavailable or refuses creation, the runtime logs a warning and uses the SDK default. Unset the variable or set it to `default` to restore automatic selection.
 
+### Keeping the HUD separate at 4K with FSR frame generation
+
+If the minimap or text distorts when the camera moves at 3840×2160, try `$env:LARP_4K_UI_PLANE = '1'` before launching. Enable FSR 2× as usual. The game renders the interface separately so the presenter can draw it over both the interpolated scene and the original scene. The log reports `FSR 4K: submitted generated scene with UI composited after interpolation` on the first successful submission. If the expected plane is missing, FSR skips interpolation for that frame.
+
+This option reserves an additional 64 MiB for the title's back buffers at 3840×2160, plus the presenter's copy of the overlay. It stays active for the session even if you toggle FG off. Unset the variable and restart to restore the stock layout. Other output sizes keep their existing layout.
+
 ### Native DLSS Frame Generation on RTX 20/30/40/50 (Built-in MFG-Unlocker)
 
 On NVIDIA RTX GPUs (including RTX 20/30/40 series), the launcher integrates [Universal MFG-Unlocker v1.7.3](https://github.com/dashdogy/MFG-Unlocker) directly alongside NVIDIA Streamline so you get **native DLSS Frame Generation (2×–4×) + NVIDIA Reflex** with much higher visual quality than FSR Frame Generation:

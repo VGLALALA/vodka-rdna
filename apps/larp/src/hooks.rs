@@ -366,7 +366,7 @@ pub fn capacities(blake3_hex: &str, base: usize) {
 ///
 /// The use here: two back buffers of the output's size and two of the UI
 /// plane's, which `larp_hle::settings` `ui_layout` turns on at 4K for every
-/// other output (at 4K: two back buffers only); each is this layer's own
+/// other output (also at 4K with LARP_4K_UI_PLANE=1). Each uses this layer's own
 /// footprint of an RGBA8 target (`larp_gpu` `resource.rs` `footprint`:
 /// 64 KiB tiles of 128x128). 3840x2160 0x4000000, 1920x1080 0x5200000,
 /// 2560x1440 0x5E00000, 1664x936 0x4E00000, 1280x720 0x4800000. Patched now where the run's size is known (the environment)
@@ -393,17 +393,17 @@ fn budget_now(output: Option<(u32, u32)>) -> Option<(u32, u32)> {
 }
 
 /// The budget for a `w` x `h` output (`None` before the size is known).
-fn backbuffer_budget_for(w: u32, h: u32) -> Option<u32> {
+fn backbuffer_budget_for(w: u32, h: u32, separate_4k_ui: bool) -> Option<u32> {
     if w == 0 || h == 0 {
         return None;
     }
     let surface = |w: u32, h: u32| u64::from(w.div_ceil(128)) * u64::from(h.div_ceil(128)) * 0x10000;
-    // At 4K `ui_layout` turns the UI plane off: the output's set only. Else
+    // Stock 4K has only the output pair. With a separate interface,
     // it is 3840x2160, or, for a size the title does not list (16:10), up
     // to larp-ultrawide's UI size (its Series S target); a block larger than
     // the use is fine there, as its patches skip the leftover check
     // (title+0x247AF2B).
-    let ui_plane = if (w, h) == (3840, 2160) {
+    let ui_plane = if (w, h) == (3840, 2160) && !separate_4k_ui {
         0
     } else {
         let (ui_w, ui_h) = larp_game::settings::ui_plane(w, h);
@@ -415,7 +415,7 @@ fn backbuffer_budget_for(w: u32, h: u32) -> Option<u32> {
 /// The back-buffer block's budget patched for a `w` x `h` output, once a run.
 fn patch_backbuffer_budget(sites: &[(usize, u8, u32); 2], base: usize, w: u32, h: u32) {
     static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    let Some(size) = backbuffer_budget_for(w, h) else { return };
+    let Some(size) = backbuffer_budget_for(w, h, larp_gpu::dlssfg::separate_4k_ui()) else { return };
     if DONE.swap(true, Ordering::AcqRel) {
         return;
     }
@@ -2753,20 +2753,28 @@ mod backbuffer_budget_tests {
     #[test]
     fn budgets_match_the_title_at_every_listed_output() {
         // Series X stock (two 4K buffers) and Series S stock (1080p + the UI plane's 4K set).
-        assert_eq!(backbuffer_budget_for(3840, 2160), Some(0x0400_0000));
-        assert_eq!(backbuffer_budget_for(1920, 1080), Some(0x0520_0000));
-        assert_eq!(backbuffer_budget_for(2560, 1440), Some(0x05E0_0000));
-        assert_eq!(backbuffer_budget_for(1664, 936), Some(0x04E0_0000));
-        assert_eq!(backbuffer_budget_for(1280, 720), Some(0x0480_0000));
-        assert_eq!(backbuffer_budget_for(0, 0), None);
+        assert_eq!(backbuffer_budget_for(3840, 2160, false), Some(0x0400_0000));
+        assert_eq!(backbuffer_budget_for(1920, 1080, false), Some(0x0520_0000));
+        assert_eq!(backbuffer_budget_for(2560, 1440, false), Some(0x05E0_0000));
+        assert_eq!(backbuffer_budget_for(1664, 936, false), Some(0x04E0_0000));
+        assert_eq!(backbuffer_budget_for(1280, 720, false), Some(0x0480_0000));
+        assert_eq!(backbuffer_budget_for(0, 0, false), None);
+    }
+
+    #[test]
+    fn optional_4k_ui_adds_one_pair_only_at_4k() {
+        assert_eq!(backbuffer_budget_for(3840, 2160, true), Some(0x0800_0000));
+        for (w, h) in [(0, 0), (2560, 1440), (1920, 1080), (3840, 2400)] {
+            assert_eq!(backbuffer_budget_for(w, h, true), backbuffer_budget_for(w, h, false));
+        }
     }
 
     #[test]
     fn budgets_at_16_10_hold_the_larger_ui_plane() {
         // The output's two buffers and the UI plane's two at 3840x2400 (30x19 tiles of 64 KiB).
-        assert_eq!(backbuffer_budget_for(2560, 1600), Some(0x0680_0000));
-        assert_eq!(backbuffer_budget_for(1920, 1200), Some(0x05A0_0000));
-        assert_eq!(backbuffer_budget_for(3840, 2400), Some(0x0900_0000));
+        assert_eq!(backbuffer_budget_for(2560, 1600, false), Some(0x0680_0000));
+        assert_eq!(backbuffer_budget_for(1920, 1200, false), Some(0x05A0_0000));
+        assert_eq!(backbuffer_budget_for(3840, 2400, false), Some(0x0900_0000));
     }
 
     #[test]

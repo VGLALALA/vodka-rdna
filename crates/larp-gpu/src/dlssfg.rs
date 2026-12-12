@@ -371,6 +371,25 @@ pub(crate) fn dlss_wanted() -> bool {
 static GENERATED_EACH: AtomicU32 = AtomicU32::new(0);
 static RUNNING: AtomicU32 = AtomicU32::new(0);
 
+/// The back-buffer budget and the layout must agree for the entire run.
+/// Keep the existing separate interface plane at 3840x2160 when requested.
+pub fn separate_4k_ui() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("LARP_4K_UI_PLANE").is_ok_and(|s| s.trim() == "1"))
+}
+
+fn missing_ui_plane(size: [u32; 2], planes: usize, separate: bool) -> bool {
+    separate && size == [3840, 2160] && planes == 0
+}
+
+#[test]
+fn only_protected_4k_frames_require_an_interface_plane() {
+    assert!(missing_ui_plane([3840, 2160], 0, true));
+    assert!(!missing_ui_plane([3840, 2160], 1, true));
+    assert!(!missing_ui_plane([3840, 2160], 0, false));
+    assert!(!missing_ui_plane([2560, 1440], 0, true));
+}
+
 /// The frames generated to each of the title's now (0: off).
 pub fn generated_each() -> u32 {
     GENERATED_EACH.load(Relaxed)
@@ -1439,6 +1458,15 @@ pub(crate) fn present(
             );
         }
     }
+    // FSR receives only the scene. If the title omitted the expected
+    // interface plane, present its own frame and reset interpolation history.
+    if missing_ui_plane(size, over.len(), separate_4k_ui()) {
+        static ONCE: AtomicBool = AtomicBool::new(false);
+        if !ONCE.swap(true, Relaxed) {
+            tracing::warn!("FSR 4K: missing UI plane, skipping interpolation for this frame (reported once)");
+        }
+        return aside(p, &STEPPED_ASIDE);
+    }
     let failed = &FAILED[generator.index()];
     let picture = (size[0], size[1], format.0);
     let wanted = Made {
@@ -1575,6 +1603,12 @@ pub(crate) fn present(
     // even steps of its frame time.
     let before = p.sent;
     p.show(host, Shown::Generated(0));
+    if p.sent > before && size == [3840, 2160] && separate_4k_ui() {
+        static LOGGED: AtomicBool = AtomicBool::new(false);
+        if !LOGGED.swap(true, Relaxed) {
+            tracing::info!(planes = over.len(), "FSR 4K: submitted generated scene with UI composited after interpolation");
+        }
+    }
     p.pace_anchor = (each == 1 && p.sent > before && crate::frame::even_pacing()).then_some((p.sent, now));
     let step = p.interval / (each + 1);
     for k in 1..each {
