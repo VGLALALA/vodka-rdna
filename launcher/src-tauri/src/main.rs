@@ -5,6 +5,7 @@ mod config;
 mod hardware;
 mod pcsetup;
 mod process;
+mod report;
 mod runtimes;
 mod settings;
 mod updater;
@@ -316,6 +317,16 @@ fn open_logs(state: State<'_, Launcher>) -> Reply<()> {
     })())
 }
 
+#[tauri::command]
+async fn zip_logs(state: State<'_, Launcher>, config: Config) -> Reply<String> {
+    let root = runtime_root(&state, &config);
+    let base = state.base.clone();
+    let result = async_runtime::spawn_blocking(move || report::zip_logs(&base, &root, &config))
+        .await
+        .map_err(|error| error.to_string())?;
+    reply(result.map(|path| path.display().to_string()))
+}
+
 /// The build's identity (`build.rs`), kept in the executable as
 /// `VODKA-BUILD-ID:<id>;` for scripts/build-release.ps1 to check.
 #[used]
@@ -376,6 +387,7 @@ fn main() {
             check_update,
             install_update,
             open_logs,
+            zip_logs,
             open_link,
             pc_checks,
             pc_fix,

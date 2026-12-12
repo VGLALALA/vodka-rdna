@@ -267,6 +267,7 @@ const MANAGED_LARP_ENV_KEYS: &[&str] = &[
     "LARP_MIP_BIAS",
     "LARP_KEPT_MIPS_MB",
     "LARP_DSTORAGE_CACHE_GB",
+    "LARP_SKIP_INTRO",
 ];
 
 /// A `LARP_*` variable (its name in upper case) the launcher owns: cleared before each launch
@@ -512,6 +513,9 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
     }
     child.arg("--");
     if launch.skip_intro {
+        // -skipToIIS passes the startup logos; LARP_SKIP_INTRO also skips the
+        // intro movie (MiniXS's Bink skipper, GPL-3.0).
+        child.env("LARP_SKIP_INTRO", "1");
         child.arg("-skipToIIS");
     }
     Ok(child)
@@ -629,9 +633,14 @@ impl Runner {
         ensure!(active.kind.is_none(), "An operation is already running");
         config.validate()?;
         let root = runtime_dir(&config.paths.larp_exe)?;
-        let first = prepare_command(&config, &root, kind)?;
+        let mut first = prepare_command(&config, &root, kind)?;
         if kind == Kind::Play {
             settings::save(&config.paths.data_dir, &changes)?;
+        }
+        let safe_marker = base.join(SAFE_START_MARKER);
+        let safe_start = kind == Kind::Play && safe_marker.is_file();
+        if safe_start {
+            apply_safe_start(&mut first);
         }
         let logs = base.join("logs");
         fs::create_dir_all(&logs)?;
@@ -665,7 +674,23 @@ impl Runner {
                 kind.label(),
                 config.paths.larp_exe.display()
             ));
+            if safe_start {
+                output.note("Safe start: the last Play ended with a GPU device reset, so this start runs once with frame generation and Anti-Lag off. Your settings are unchanged: the next start after a clean exit uses them again.");
+            }
             let result = runner.run(first, &config, &root, &mut output);
+            let mut safe_next = false;
+            if kind == Kind::Play && !runner.active.lock().unwrap().cancelled {
+                if let Ok(report) = &result {
+                    if report.exit.success() {
+                        if safe_start {
+                            let _ = fs::remove_file(&safe_marker);
+                            output.note("Safe start: clean exit; the next start uses your settings again");
+                        }
+                    } else if report.panic.is_none() && device_lost(report.exit.code()) {
+                        safe_next = fs::write(&safe_marker, b"gpu device reset\n").is_ok();
+                    }
+                }
+            }
             if kind == Kind::Play && config.launch.auto_minimize {
                 if let Some(window) = output.app.get_webview_window("main") {
                     let _ = window.unminimize();
@@ -702,6 +727,11 @@ impl Runner {
                         format!("{error:#}")
                     }
                 }
+            };
+            let message = if safe_next {
+                format!("{message} The next Play starts once with frame generation and Anti-Lag off (safe start).")
+            } else {
+                message
             };
             output.note(&message);
             output.message(message);
@@ -912,13 +942,39 @@ impl Runner {
     }
 }
 
-/// Whether Play prepares shaders first ([`Runner::prepare_first_start`]): the
-/// release ships `pipelines-list/created-pipelines.bin` beside vodka.exe and
-/// the cache has not taken it yet (vodka.exe copies it into `pipelines/` at
-/// its first run or preparation, so this holds once).
+/// Whether Play prepares shaders first ([`Runner::prepare_first_start`]):
+/// on a fresh install (no translated shaders in the cache yet; prepared, the
+/// first start reached the world in under a minute instead of compiling
+/// there for 10-15), or when the release ships
+/// `pipelines-list/created-pipelines.bin` beside vodka.exe and the cache has
+/// not taken it yet. Either holds once.
 fn first_start_prepare(root: &Path, cache_dir: &Path) -> bool {
-    root.join("pipelines-list").join("created-pipelines.bin").is_file()
-        && !cache_dir.join("pipelines").join("created-pipelines.bin").exists()
+    let fresh = !cache_dir.join("shaders").is_dir();
+    let list = root.join("pipelines-list").join("created-pipelines.bin").is_file()
+        && !cache_dir.join("pipelines").join("created-pipelines.bin").exists();
+    fresh || list
+}
+
+/// In the launcher's logs folder after a Play that ended with a GPU device
+/// reset, so the next Play is a safe start ([`apply_safe_start`]). Removed by
+/// the next clean exit; the saved settings are never changed.
+const SAFE_START_MARKER: &str = "logs/safe-next-start";
+
+/// DXGI_ERROR_DEVICE_REMOVED (0x887A0005), DEVICE_HUNG (0x887A0006) and
+/// DRIVER_INTERNAL_ERROR (0x887A0020): the exits a safe start answers.
+fn device_lost(code: Option<i32>) -> bool {
+    matches!(code.map(|raw| raw as u32), Some(0x887A_0005 | 0x887A_0006 | 0x887A_0020))
+}
+
+/// One start with frame generation and Anti-Lag off, by their variables
+/// (which win over settings.ini), so the saved settings stay as they are.
+/// Crash-adaptive start after port-gellhorn's idea (624ae4b).
+fn apply_safe_start(child: &mut Command) {
+    child
+        .env_remove("LARP_XESS_FG")
+        .env_remove("LARP_MFG_UNLOCKER")
+        .env("LARP_FRAME_GENERATION", "off")
+        .env("LARP_ANTI_LAG", "off");
 }
 
 fn read_recent_crash_tail(root: &Path, data_dir: &Path) -> String {
@@ -1091,6 +1147,17 @@ mod tests {
     }
 
     #[test]
+    fn only_device_resets_ask_for_a_safe_start() {
+        for code in [0x887A_0005u32, 0x887A_0006, 0x887A_0020] {
+            assert!(device_lost(Some(code as i32)), "{code:#x}");
+        }
+        for code in [0u32, 1, 0xC000_0005, 0x887A_0007, 0xC000_0409] {
+            assert!(!device_lost(Some(code as i32)), "{code:#x}");
+        }
+        assert!(!device_lost(None));
+    }
+
+    #[test]
     fn shader_prepare_crashes_get_their_own_advice() {
         let message = diagnose_exit_code(Kind::Shaders, Some(0xC000_0005_u32 as i32), "");
         assert!(message.contains("Prepare Shaders again"), "{message}");
@@ -1115,7 +1182,9 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
         let (exe_dir, cache) = (root.join("vodka"), root.join("cache"));
         fs::create_dir_all(exe_dir.join("pipelines-list")).unwrap();
-        assert!(!first_start_prepare(&exe_dir, &cache), "no shipped list");
+        assert!(first_start_prepare(&exe_dir, &cache), "a fresh install prepares");
+        fs::create_dir_all(cache.join("shaders")).unwrap();
+        assert!(!first_start_prepare(&exe_dir, &cache), "no shipped list, shaders there");
         fs::write(exe_dir.join("pipelines-list").join("created-pipelines.bin"), b"VICPSOS1").unwrap();
         assert!(first_start_prepare(&exe_dir, &cache));
         fs::create_dir_all(cache.join("pipelines")).unwrap();
