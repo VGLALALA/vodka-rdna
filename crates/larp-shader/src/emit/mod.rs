@@ -511,6 +511,18 @@ fn translate_built(c: &Container, native: &NativeProgram, p: &ir::Program) -> Re
         // Whole-quad mode is a pixel program's: no other stage has a kill that goes on.
         return structure::without_live_quads(|| translate_structured(c, native, p));
     }
+    // Port of larpcity/larp#3535. Keep helpers alive through sampling so
+    // alpha-tested edges have valid derivatives even on AMD. If lowering
+    // fails, use the same early-discard path that works on this driver.
+    if kills_go_on() && !structure::live_quad_sources(p).is_empty() {
+        return match lower::with_kills_going_on(|| translate_structured(c, native, p)) {
+            Err(e) => {
+                FELL_BACK.with(|f| f.set(Some(e)));
+                structure::without_live_quads(|| translate_structured(c, native, p))
+            }
+            shader => shader,
+        };
+    }
     if no_live_quads() {
         return structure::without_live_quads(|| translate_structured(c, native, p));
     }
@@ -532,6 +544,17 @@ pub fn no_live_quads() -> bool {
         Some("0") => false,
         _ => lower::host_is_amd(),
     }
+}
+
+/// Like the LarpCity foliage patch, enabled for all pixel programs
+/// with whole-quad kills only when explicitly requested.
+pub fn kills_go_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        std::env::var("LARP_KILLS_GO_ON").is_ok_and(|s| {
+            matches!(s.trim().to_ascii_lowercase().as_str(), "all" | "1" | "on" | "true")
+        })
+    })
 }
 
 thread_local! {

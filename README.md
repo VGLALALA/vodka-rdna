@@ -75,6 +75,7 @@ VODKA never checked for an AMD card, so none of the workarounds larp's AMD build
   - uniform descriptor indices read from the first lane in pixel shaders (`LARP_HEAP_FIRST_LANE`);
   - coherent UAVs across group barriers (`LARP_COHERENT_VIEWS`);
   - killed pixels leave at the kill (`LARP_NO_LIVE_QUADS`);
+  - for blocky edges on alpha-tested leaves, try `LARP_KILLS_GO_ON=all`. Affected pixel shaders keep neighbouring lanes available for texture derivatives until the final discard. This takes precedence over `LARP_NO_LIVE_QUADS` for those shaders. The default is off. Restart after changing it and allow time to rebuild affected pipelines;
   - plain integer forms in place of bit-field and wide-multiply operations (`LARP_PLAIN_INTS`);
   - 32-lane forms for programs that do not translate for 64 lanes;
   - at most 8 pipeline workers, and the breakable-glass prepass left out (`LARP_AMD_GLASS_PREPASS=1` makes it).
