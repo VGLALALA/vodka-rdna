@@ -1086,7 +1086,7 @@ mod tests {
         assert!(message.contains("reinstall it"), "{message}");
         assert!(message.contains("D3D12 XDXR Error:"), "{message}");
         let message = diagnose_exit_code(Kind::Play, Some(0xE06D_7363_u32 as i32), "");
-        assert!(message.contains("Update your GPU driver"), "{message}");
+        assert!(message.contains("Update your AMD driver"), "{message}");
         assert!(!message.contains("exit code"), "{message}");
     }
 
