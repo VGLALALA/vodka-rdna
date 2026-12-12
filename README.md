@@ -16,7 +16,7 @@
 - Not tested on any other card. RX 6000 and RX 9000 cards may need more work.
 - The very first start, while pipelines were still being made as the world appeared, once ended with the driver resetting the card (`0x887A0006`). Starts after that ran clean. If it happens to you, start it again.
 - The release has VODKA's launcher (`vodka-launcher.exe`), set to update only from this fork's releases, and `play.ps1` for starting from the command line: see [Quick start](#quick-start).
-- Based on VODKA v0.5.5.
+- Based on VODKA v0.6.1.
 
 ## Quick start
 
@@ -30,7 +30,7 @@
 
    The game folder is the one that holds `game_scarlett_master.exe`. It is remembered, so later starts need only `.\play.ps1`.
 4. **The first start**
-   - It downloads VODKA's replacement shaders from [VODKA's own v0.5.5 release](https://github.com/skuza-oss/vodka/releases/tag/v0.5.5), and Microsoft's Direct3D 12 runtime and AMD FidelityFX from their publishers (`get-runtimes.ps1`, which checks each file against a pinned SHA-256; the launcher does the same on its Runtimes page). This repository and its releases hold no shaders.
+   - It downloads VODKA's replacement shaders from [VODKA's own v0.6.1 release](https://github.com/skuza-oss/vodka/releases/tag/v0.6.1), and Microsoft's Direct3D 12 runtime and AMD FidelityFX from their publishers (`get-runtimes.ps1`, which checks each file against a pinned SHA-256; the launcher does the same on its Runtimes page). This repository and its releases hold no shaders.
    - The release's `play.ps1` and the launcher keep the shaders in `shader-replace` beside `vodka.exe`.
    - Then the game window opens and compiles shaders and pipelines at the start screen. That took about 10 minutes on a Ryzen 7 9800X3D; expect up to 25. Press A (or Enter) at the start screen; the game goes on when the compiling is done.
    - If the game closes during this first start, run `play.ps1` again. What was compiled is kept, and later starts take under a minute.
@@ -269,7 +269,7 @@ Install Rust via rustup, Visual Studio Build Tools with the C++ x64 workload and
 .\scripts\build-release.ps1
 ```
 
-The script builds `vodka.exe` with `-C target-cpu=x86-64-v3`, and writes `dist\vodka-rdna-win64`, its ZIP, and `dist\SHA256SUMS.txt`. The replacement shaders are not part of it: `scripts\shader-pack.sha256` lists VODKA v0.5.5's, which the launcher and `play.ps1` download. Use `-TargetDir` to choose the Cargo output location or `-SkipBuild` to repackage an existing compatible release build. To run a source build, extract the resulting ZIP outside the checkout and follow the quick start.
+The script builds `vodka.exe` with `-C target-cpu=x86-64-v3`, and writes `dist\vodka-rdna-win64`, its ZIP, and `dist\SHA256SUMS.txt`. The replacement shaders are not part of it: `scripts\shader-pack.sha256` lists VODKA v0.6.1's, which the launcher and `play.ps1` download. Use `-TargetDir` to choose the Cargo output location or `-SkipBuild` to repackage an existing compatible release build. To run a source build, extract the resulting ZIP outside the checkout and follow the quick start.
 
 For a launcher build, install Node.js, pnpm, and WebView2. In `launcher\`, run `pnpm install` and `pnpm tauri build`. The packager bundles the launcher as `vodka-launcher.exe` when available.
 

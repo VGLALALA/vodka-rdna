@@ -54,12 +54,12 @@ struct Package {
 const PACKAGES: &[Package] = &[
     Package {
         id: "shaders",
-        title: "VODKA replacement shaders (v0.5.5)",
-        detail: "VODKA's fixed shaders for the game, taken from VODKA's own v0.5.5 release on GitHub (skuza-oss/vodka).",
+        title: "VODKA replacement shaders (v0.6.1)",
+        detail: "VODKA's fixed shaders for the game, taken from VODKA's own v0.6.1 release on GitHub (skuza-oss/vodka).",
         folder: "shader-replace",
         source: Source::Archive {
-            url: "https://github.com/skuza-oss/vodka/releases/download/v0.5.5/vodka-win64.zip",
-            pin: Some("a7d809ff99f24631cb1c5fc1fb583a1cd3e889ec0c46d1b867d0f00262e7e1f8"),
+            url: "https://github.com/skuza-oss/vodka/releases/download/v0.6.1/vodka-win64.zip",
+            pin: Some("c8ad9fe90938b6ad6d34b4731242c82a784f9336a2f5aef1c100bb2020b69ec4"),
         },
         members: include!(concat!(env!("OUT_DIR"), "/shader_pack.rs")),
     },
