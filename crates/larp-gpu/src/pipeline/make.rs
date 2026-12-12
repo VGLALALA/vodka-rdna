@@ -1902,13 +1902,37 @@ impl Drop for Traced<'_> {
 }
 
 /// Whether the program `hash` (a [`Shader`]'s, its first 16 hex digits) is the breakable-glass
-/// alpha prepass on an AMD card, left out unless `LARP_AMD_GLASS_PREPASS=1`: `amdxc64` crashes
-/// compiling it on RX 9000 cards (from larpcity/larp). Also what an offline warm leaves out.
+/// alpha prepass on an AMD card that leaves it out: `amdxc64` crashes compiling it on RX 9000
+/// cards (from larpcity/larp), so it is left out there and on AMD cards not known to compile it.
+/// RX 6000 and RX 7000 cards ([`GLASS_SAFE`]) make it: an RX 7900 XTX compiled and ran it,
+/// and without it car glass drew black or flickered (issues #23, #24, #25).
+/// `LARP_AMD_GLASS_PREPASS=1` makes it on every card, `=0` leaves it out on every AMD card.
+/// Also what an offline warm leaves out.
 pub(crate) fn left_out_on_amd(hash: &str) -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    larp_shader::emit::host_is_amd()
-        && hash.eq_ignore_ascii_case("cad3ecfdcdcf2a7d")
-        && *ON.get_or_init(|| std::env::var_os("LARP_AMD_GLASS_PREPASS").is_none_or(|v| v != "1"))
+    static ASKED: OnceLock<Option<bool>> = OnceLock::new();
+    if !larp_shader::emit::host_is_amd() || !hash.eq_ignore_ascii_case("cad3ecfdcdcf2a7d") {
+        return false;
+    }
+    let asked = *ASKED.get_or_init(|| match std::env::var("LARP_AMD_GLASS_PREPASS").ok().as_deref().map(str::trim) {
+        Some("1") => Some(true),
+        Some("0") => Some(false),
+        _ => None,
+    });
+    !asked.unwrap_or_else(|| GLASS_SAFE.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+/// The host is an RX 6000 or RX 7000 card (set from its device id at device creation,
+/// [`set_glass_safe_device`]), whose compiler makes the glass prepass.
+static GLASS_SAFE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Records whether the AMD host's `device` id is an RDNA 2 or RDNA 3 discrete card
+/// (`0x73A0`-`0x74FF`: Navi 21-24 and Navi 31-33).
+pub fn set_glass_safe_device(device: u32) {
+    GLASS_SAFE.store(glass_safe_device(device), std::sync::atomic::Ordering::Relaxed);
+}
+
+fn glass_safe_device(device: u32) -> bool {
+    matches!(device, 0x73A0..=0x74FF)
 }
 
 /// Whether one of `shaders` is left out on an AMD card ([`left_out_on_amd`]).
@@ -2431,6 +2455,15 @@ mod tests {
         assert_eq!(effective_compile_slots(1, Some(0)), 1);
         assert_eq!(effective_compile_slots(0, None), 1);
         assert_eq!(effective_compile_slots(0, Some(0)), 1);
+    }
+
+    #[test]
+    fn glass_prepass_is_made_on_rdna2_and_rdna3_only() {
+        assert!(glass_safe_device(0x744C)); // RX 7900 XTX
+        assert!(glass_safe_device(0x7480)); // RX 7600
+        assert!(glass_safe_device(0x73BF)); // RX 6900 XT
+        assert!(!glass_safe_device(0x7550)); // RX 9070 XT
+        assert!(!glass_safe_device(0x7590)); // RX 9060 XT
     }
 
     #[test]

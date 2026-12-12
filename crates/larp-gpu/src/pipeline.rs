@@ -1393,3 +1393,5 @@ mod shed_tests {
         rebalance(u.translated().unwrap());
     }
 }
+
+pub use make::set_glass_safe_device;
