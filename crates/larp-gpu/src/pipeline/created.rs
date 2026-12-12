@@ -567,3 +567,102 @@ pub(crate) fn list() -> Vec<Listed> {
     let Some(dir) = super::blobs::dir() else { return Vec::new() };
     parse(&std::fs::read(dir.join(FILE)).unwrap_or_default()).0
 }
+
+/// The folder beside the program a release ships a list of the title's
+/// creations in: [`FILE`] and [`QUADS_FILE`] only, hashes and render state,
+/// never [`SHADERS_FILE`] (the title's own shaders).
+const SHIPPED: &str = "pipelines-list";
+
+/// A fresh cache takes the list a release ships (`pipelines-list/` beside
+/// the program): copied into `dir` when `dir` has none, so that
+/// `prepare-shaders` can store the containers it names from the user's own
+/// game files and the next start makes them all (`make::listed`). What it
+/// copied, by file name.
+pub(crate) fn adopt_shipped(dir: &Path) -> Vec<&'static str> {
+    let Some(from) = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.join(SHIPPED))) else {
+        return Vec::new();
+    };
+    adopt_from(dir, &from)
+}
+
+fn adopt_from(dir: &Path, from: &Path) -> Vec<&'static str> {
+    // The quads' keys come with the list or not at all: a cache of its own
+    // keeps its own.
+    if dir.join(FILE).exists() || parse(&std::fs::read(from.join(FILE)).unwrap_or_default()).1 == 0 {
+        return Vec::new();
+    }
+    if std::fs::create_dir_all(dir).is_err() {
+        return Vec::new();
+    }
+    let mut copied = Vec::new();
+    for name in [FILE, QUADS_FILE] {
+        if !dir.join(name).exists() && from.join(name).is_file() && std::fs::copy(from.join(name), dir.join(name)).is_ok() {
+            copied.push(name);
+        }
+    }
+    copied
+}
+
+/// The container hashes (as logged) the list in `dir` names that its
+/// store lacks: those `prepare-shaders` is to find in the game's files.
+/// The list beside the program is adopted first ([`adopt_shipped`]).
+pub(crate) fn wanted_containers(dir: &Path) -> HashSet<String> {
+    adopt_shipped(dir);
+    let (records, _) = parse(&std::fs::read(dir.join(FILE)).unwrap_or_default());
+    let (stored, _) = parse_shaders(&std::fs::read(dir.join(SHADERS_FILE)).unwrap_or_default());
+    records.into_iter().flat_map(|l| l.shaders.into_iter().map(|(_, hash)| hash)).filter(|h| !stored.contains_key(h)).collect()
+}
+
+/// Appends `containers` (read from the user's game files) to the store in
+/// `dir`, after its last whole one.
+pub(crate) fn store_containers(dir: &Path, containers: &[(String, Vec<u8>)]) -> std::io::Result<()> {
+    if containers.is_empty() {
+        return Ok(());
+    }
+    let (_, whole) = parse_shaders(&std::fs::read(dir.join(SHADERS_FILE)).unwrap_or_default());
+    append(&dir.join(SHADERS_FILE), whole, SHADERS_TAG, containers).map(drop)
+}
+
+#[cfg(test)]
+mod shipped_tests {
+    use super::*;
+
+    fn hash_of(bytes: &[u8]) -> String {
+        blake3::hash(bytes).to_hex()[..16].to_owned()
+    }
+
+    #[test]
+    fn a_shipped_list_is_adopted_and_its_containers_stored() {
+        let root = std::env::temp_dir().join(format!("larp-created-shipped-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (from, dir) = (root.join("ship"), root.join("cache"));
+        std::fs::create_dir_all(&from).unwrap();
+        let (a, b) = (b"container a".to_vec(), b"container b".to_vec());
+        let mut body = vec![2u8];
+        for (stage, c) in [(0u8, &a), (1u8, &b)] {
+            body.push(stage);
+            body.extend_from_slice(&u64::from_str_radix(&hash_of(c), 16).unwrap().to_le_bytes());
+        }
+        body.push(0);
+        let mut file = TAG.to_vec();
+        file.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        file.extend_from_slice(&body);
+        std::fs::write(from.join(FILE), &file).unwrap();
+        std::fs::write(from.join(QUADS_FILE), "k\n").unwrap();
+        std::fs::write(from.join(SHADERS_FILE), b"never").unwrap();
+
+        assert_eq!(adopt_from(&dir, &from), [FILE, QUADS_FILE]);
+        assert!(!dir.join(SHADERS_FILE).exists(), "the title's shaders are never copied");
+        assert!(adopt_from(&dir, &from).is_empty(), "a cache with a list keeps its own");
+
+        let (records, _) = parse(&std::fs::read(dir.join(FILE)).unwrap());
+        let wanted: HashSet<String> = records.iter().flat_map(|l| l.shaders.iter().map(|(_, h)| h.clone())).collect();
+        assert_eq!(wanted, HashSet::from([hash_of(&a), hash_of(&b)]));
+        store_containers(&dir, &[(hash_of(&a), a.clone())]).unwrap();
+        store_containers(&dir, &[(hash_of(&b), b.clone())]).unwrap();
+        let (stored, _) = parse_shaders(&std::fs::read(dir.join(SHADERS_FILE)).unwrap());
+        assert_eq!(stored.get(&hash_of(&a)), Some(&a));
+        assert_eq!(stored.get(&hash_of(&b)), Some(&b));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

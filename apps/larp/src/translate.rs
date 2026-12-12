@@ -958,10 +958,49 @@ pub fn prepare_shaders(
     // First pass: count the unique shader containers across all input paths
     // so we report accurate PROGRESS done/total counts, keeping only their
     // hashes.
+    // The same pass stores, beside the list of the title's creations (its
+    // own, or the one a release ships: hashes and render state only), the
+    // containers it names from these files, so the next start makes those
+    // pipelines before the title asks (`larp_gpu::pipeline::created`).
+    let pipelines_dir = cache_dir.with_file_name("pipelines");
+    let mut wanted = larp_gpu::pipeline::listed_containers_wanted(&pipelines_dir);
+    let wanted_total = wanted.len();
+    let mut found: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut found_bytes = 0usize;
+    let mut stored = 0usize;
+    let mut store_failed = None;
+    let mut store = |found: &mut Vec<(String, Vec<u8>)>| {
+        match larp_gpu::pipeline::store_listed_containers(&pipelines_dir, found) {
+            Ok(()) => stored += found.len(),
+            Err(e) => store_failed = Some(e),
+        }
+        found.clear();
+    };
     let mut seen: HashSet<blake3::Hash> = HashSet::new();
     each_container(&paths, |bytes| {
-        seen.insert(blake3::hash(&bytes));
+        let h = blake3::hash(&bytes);
+        if seen.insert(h) && !wanted.is_empty() {
+            let hash = h.to_hex()[..16].to_owned();
+            if wanted.remove(&hash) {
+                found_bytes += bytes.len();
+                found.push((hash, bytes.into_owned()));
+                if found_bytes >= 64 << 20 {
+                    store(&mut found);
+                    found_bytes = 0;
+                }
+            }
+        }
     });
+    store(&mut found);
+    if wanted_total > 0 {
+        println!(
+            "listed       {stored}/{wanted_total} containers of the listed pipelines stored from the game files ({})",
+            pipelines_dir.display()
+        );
+        if let Some(e) = store_failed {
+            println!("listed       storing them failed: {e}");
+        }
+    }
 
     let total = seen.len();
     println!("PROGRESS 0/{total}");

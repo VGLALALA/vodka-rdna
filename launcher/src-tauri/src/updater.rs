@@ -484,6 +484,14 @@ fn allowed_release_entry(raw: &str) -> Option<PathBuf> {
             None,
         ) => Some(clean),
         ("scripts" | "licenses" | "shader-replace", Some(_)) => Some(clean),
+        // The list of the game's pipelines: hashes and render state only,
+        // never its shaders (`created-shaders.bin` is made locally).
+        ("pipelines-list", Some(name))
+            if iter.next().is_none()
+                && matches!(name.as_os_str().to_str(), Some("created-pipelines.bin" | "quad-pipelines.txt")) =>
+        {
+            Some(clean)
+        }
         _ => None,
     }
 }
@@ -732,6 +740,15 @@ mod tests {
         assert!(is_newer("0.5.5", "v1.0.0"));
         assert!(is_newer("0.5.5-rdna.2", "v1.0.0"));
         assert!(!is_newer("1.0.0", "v1.0.0"));
+    }
+
+    #[test]
+    fn the_pipelines_list_is_taken_but_never_its_shaders() {
+        assert!(allowed_release_entry("pipelines-list/created-pipelines.bin").is_some());
+        assert!(allowed_release_entry("pipelines-list/quad-pipelines.txt").is_some());
+        assert!(allowed_release_entry("pipelines-list/created-shaders.bin").is_none());
+        assert!(allowed_release_entry("pipelines-list/x/created-pipelines.bin").is_none());
+        assert!(allowed_release_entry("pipelines-list/../vodka.exe").is_none());
     }
 
     #[test]
