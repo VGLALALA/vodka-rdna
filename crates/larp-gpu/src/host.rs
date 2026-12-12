@@ -1683,13 +1683,22 @@ fn create() -> windows::core::Result<Host> {
         }
         // Device-removed data (the command that faulted, the faulting
         // address), read when the device is removed.
-        if dred_on() {
+        // `LARP_D3D12_DRED=hw` ([`dred_hw`]): the faulting address only,
+        // without breadcrumbs.
+        if dred_any() {
             let mut dred: Option<ID3D12DeviceRemovedExtendedDataSettings> = None;
             if D3D12GetDebugInterface(&mut dred).is_ok()
                 && let Some(dred) = dred
             {
-                dred.SetAutoBreadcrumbsEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
+                if dred_on() {
+                    dred.SetAutoBreadcrumbsEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
+                }
                 dred.SetPageFaultEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
+                tracing::info!(
+                    breadcrumbs = dred_on(),
+                    "D3D12 device-removed data on (LARP_D3D12_DRED{})",
+                    if dred_hw() { "=hw: page faults only" } else { "" }
+                );
             }
         }
         let mut device: Option<ID3D12Device> = None;
@@ -2645,9 +2654,27 @@ fn tiles_after_copies() -> bool {
 /// without, the program of each of the title's draws and dispatches
 /// ([`HostList::note_program`]), so the report of either names the programs
 /// the card stood in.
+/// `LARP_D3D12_DRED=hw` is the lighter mode ([`dred_hw`]), not this.
 pub(crate) fn dred_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("LARP_D3D12_DRED").is_some())
+    *ON.get_or_init(|| std::env::var_os("LARP_D3D12_DRED").is_some() && !dred_hw())
+}
+
+/// `LARP_D3D12_DRED=hw`: the runtime's page-fault data alone (the faulting
+/// address and the named allocations it lies in), without breadcrumbs,
+/// markers or timestamps, and without giving up barrier folding or parking
+/// ([`dred_on`] stays off). After vodka a446760's DRED "hw" mode, lighter
+/// still: no auto-breadcrumbs.
+pub(crate) fn dred_hw() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        std::env::var("LARP_D3D12_DRED").is_ok_and(|v| v.trim().eq_ignore_ascii_case("hw"))
+    })
+}
+
+/// Either mode of device-removed data ([`dred_on`], [`dred_hw`]).
+pub(crate) fn dred_any() -> bool {
+    dred_on() || dred_hw()
 }
 
 /// Indirect mesh dispatches since the last frame line: the largest group
@@ -2731,7 +2758,7 @@ fn aftermath_wanted() -> bool {
 pub(crate) fn names_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        dred_on() || aftermath_wanted() || std::env::var_os("LARP_NAME_OBJECTS").is_some()
+        dred_any() || aftermath_wanted() || std::env::var_os("LARP_NAME_OBJECTS").is_some()
     })
 }
 
@@ -10814,7 +10841,7 @@ impl Host {
     fn removal_data(&self, runs: &[&HostList]) -> String {
         let Ok(dred) = self.device.cast::<ID3D12DeviceRemovedExtendedData1>() else {
             // vkd3d-proton has only the settings, as stubs: no data.
-            return if dred_on() { "; no device-removed data from this D3D12".to_owned() } else { String::new() };
+            return if dred_any() { "; no device-removed data from this D3D12".to_owned() } else { String::new() };
         };
         let mut text = String::new();
         let mut fault_va = None;
