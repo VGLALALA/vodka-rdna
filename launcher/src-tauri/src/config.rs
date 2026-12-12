@@ -253,7 +253,16 @@ impl Config {
                 }
                 Ok(config)
             }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::initial(base)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                // A first start: the console profile the card's memory suits
+                // (Series X from 11 GB, `pcsetup::recommended_preset`).
+                let mut config = Self::initial(base);
+                let gb = crate::hardware::detect().vram_bytes.unwrap_or(0) as f64 / (1u64 << 30) as f64;
+                if let Some((console, _)) = crate::pcsetup::recommended_preset(gb) {
+                    config.launch.console = console.into();
+                }
+                Ok(config)
+            }
             Err(error) => Err(error).with_context(|| format!("Opening {}", path.display())),
         }
     }

@@ -107,7 +107,7 @@ const TITLE_CASE: Values = {
   quality: 'Quality',
   balanced: 'Balanced',
   performance: 'Perf',
-  'ultra quality': 'Ultra Quality (Experimental)',
+  'ultra quality': 'Ultra Quality',
   'ultra performance': 'Ultra Perf',
   '2x': '2×',
   '3x': '3×',
@@ -1562,11 +1562,11 @@ function renderUpscalingCallout(): string {
         <div class="callout-body">
           <span class="callout-icon">${icons.info}</span>
           <p class="callout-text">
-            <strong>Recommended for AMD:</strong> <strong>FSR Quality</strong>, a <strong>60 fps</strong> cap (the game's own is 30), frame generation off. FSR 2× frame generation can be turned on afterwards; on some cards it costs more than it gives.
+            <strong>Recommended for AMD:</strong> <strong>FSR Ultra Quality</strong> with sharpening 0.3, a <strong>60 fps</strong> cap (the game's own is 30), frame generation off. FSR 2× frame generation can be turned on afterwards; on some cards it costs more than it gives.
           </p>
         </div>
         <div class="callout-actions">
-          <button type="button" class="btn sm primary" data-action="apply-best-preset">Apply FSR Quality</button>
+          <button type="button" class="btn sm primary" data-action="apply-best-preset">Apply Recommended</button>
         </div>
       </div>`
   }
@@ -3226,16 +3226,18 @@ function applyBestPreset(): void {
     void flushSettingWrites('DLSS Quality + DLSS FG 2× + Reflex')
   } else {
     pendingSettingWrites.upscaler = 'fsr'
-    pendingSettingWrites.upscaler_mode = 'quality'
+    pendingSettingWrites.upscaler_mode = 'ultra quality'
+    pendingSettingWrites.upscaler_sharpening = '0.3'
     pendingSettingWrites.frame_generation = 'off'
     pendingSettingWrites.frame_generator = 'fsr'
     pendingSettingWrites.frame_rate = '60'
     values.upscaler = 'fsr'
-    values.upscaler_mode = 'quality'
+    values.upscaler_mode = 'ultra quality'
+    values.upscaler_sharpening = '0.3'
     values.frame_generation = 'off'
     values.frame_generator = 'fsr'
     values.frame_rate = '60'
-    void flushSettingWrites('FSR Quality, 60 fps cap, frame generation off')
+    void flushSettingWrites('FSR Ultra Quality, sharpening 0.3, 60 fps cap, frame generation off')
   }
   refreshSettingsViewPreservingFocus()
 }
@@ -3329,7 +3331,7 @@ function recommendedPreset(): { console: string; texture: string } | null {
   if (gb <= 0) return null
   if (gb < 7) return { console: 'series-s', texture: '2 levels down' }
   if (gb < 11) return { console: 'series-s', texture: 'default' }
-  return null
+  return { console: 'series-x', texture: 'default' }
 }
 
 async function refreshSetup(): Promise<void> {
