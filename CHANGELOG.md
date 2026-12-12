@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.1 — frame generation at full speed, safer first start
+
+- **FSR frame generation no longer costs real frame rate.** Generated pictures present without waiting for vsync, and a late pacer shows only the newest picture (ported from Project ReVIve). On an RX 7900 XTX with FSR FG 2x the game went from ~42 fps to its 60 fps cap with 120 evenly spaced pictures a second (8.3 ms). `LARP_FG_PACE_MADE=1` adds ReVIve's GPU-completion pacing (off: it held the title at ~43 fps here).
+- **First Play on a fresh install prepares shaders first** (in testing: in the world in ~40 s instead of 10–15 minutes of compiling there).
+- **Safe start after a GPU reset**: the next Play runs once with frame generation and Anti-Lag 2 off, without touching your settings (idea from port-gellhorn).
+- **Skip Intro Movies** now also skips the intro movie (`LARP_SKIP_INTRO`; `LARP_SKIP_BINK`), from MiniXS.
+- **Zip Logs for a Report** in the launcher console: logs, settings and specs in one zip on the Desktop, user names removed from paths. Nothing is uploaded.
+
 ## 1.2.0 — VODKA 0.6.1 base, frame generation and AMD hardening
 
 - **Based on VODKA 0.6.1** (nightclub lighting, fewer texture streaming stalls when aiming, and the rest of 0.5.6–0.6.1). Replacement shaders now come from VODKA's v0.6.1 release.
