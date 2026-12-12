@@ -25,4 +25,10 @@ fn main() {
         build.flag("/EHsc");
     }
     build.compile("larp_d3d12ma");
+    // The SEH guard around the host's pipeline creation (`src/pipeline/blobs.rs`), in plain C
+    // for MSVC's `__try`/`__except`. From larp-amd fdfe2bd.
+    cc::Build::new()
+        .file("d3d12ma/seh_guard.c")
+        .warnings(false)
+        .compile("larp_seh_guard");
 }
