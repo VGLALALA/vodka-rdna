@@ -942,13 +942,17 @@ impl Runner {
     }
 }
 
-/// Whether Play prepares shaders first ([`Runner::prepare_first_start`]): the
-/// release ships `pipelines-list/created-pipelines.bin` beside vodka.exe and
-/// the cache has not taken it yet (vodka.exe copies it into `pipelines/` at
-/// its first run or preparation, so this holds once).
+/// Whether Play prepares shaders first ([`Runner::prepare_first_start`]):
+/// on a fresh install (no translated shaders in the cache yet; prepared, the
+/// first start reached the world in under a minute instead of compiling
+/// there for 10-15), or when the release ships
+/// `pipelines-list/created-pipelines.bin` beside vodka.exe and the cache has
+/// not taken it yet. Either holds once.
 fn first_start_prepare(root: &Path, cache_dir: &Path) -> bool {
-    root.join("pipelines-list").join("created-pipelines.bin").is_file()
-        && !cache_dir.join("pipelines").join("created-pipelines.bin").exists()
+    let fresh = !cache_dir.join("shaders").is_dir();
+    let list = root.join("pipelines-list").join("created-pipelines.bin").is_file()
+        && !cache_dir.join("pipelines").join("created-pipelines.bin").exists();
+    fresh || list
 }
 
 /// In the launcher's logs folder after a Play that ended with a GPU device
@@ -1178,7 +1182,9 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
         let (exe_dir, cache) = (root.join("vodka"), root.join("cache"));
         fs::create_dir_all(exe_dir.join("pipelines-list")).unwrap();
-        assert!(!first_start_prepare(&exe_dir, &cache), "no shipped list");
+        assert!(first_start_prepare(&exe_dir, &cache), "a fresh install prepares");
+        fs::create_dir_all(cache.join("shaders")).unwrap();
+        assert!(!first_start_prepare(&exe_dir, &cache), "no shipped list, shaders there");
         fs::write(exe_dir.join("pipelines-list").join("created-pipelines.bin"), b"VICPSOS1").unwrap();
         assert!(first_start_prepare(&exe_dir, &cache));
         fs::create_dir_all(cache.join("pipelines")).unwrap();
