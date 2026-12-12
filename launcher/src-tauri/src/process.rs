@@ -629,9 +629,14 @@ impl Runner {
         ensure!(active.kind.is_none(), "An operation is already running");
         config.validate()?;
         let root = runtime_dir(&config.paths.larp_exe)?;
-        let first = prepare_command(&config, &root, kind)?;
+        let mut first = prepare_command(&config, &root, kind)?;
         if kind == Kind::Play {
             settings::save(&config.paths.data_dir, &changes)?;
+        }
+        let safe_marker = base.join(SAFE_START_MARKER);
+        let safe_start = kind == Kind::Play && safe_marker.is_file();
+        if safe_start {
+            apply_safe_start(&mut first);
         }
         let logs = base.join("logs");
         fs::create_dir_all(&logs)?;
@@ -665,7 +670,23 @@ impl Runner {
                 kind.label(),
                 config.paths.larp_exe.display()
             ));
+            if safe_start {
+                output.note("Safe start: the last Play ended with a GPU device reset, so this start runs once with frame generation and Anti-Lag off. Your settings are unchanged: the next start after a clean exit uses them again.");
+            }
             let result = runner.run(first, &config, &root, &mut output);
+            let mut safe_next = false;
+            if kind == Kind::Play && !runner.active.lock().unwrap().cancelled {
+                if let Ok(report) = &result {
+                    if report.exit.success() {
+                        if safe_start {
+                            let _ = fs::remove_file(&safe_marker);
+                            output.note("Safe start: clean exit; the next start uses your settings again");
+                        }
+                    } else if report.panic.is_none() && device_lost(report.exit.code()) {
+                        safe_next = fs::write(&safe_marker, b"gpu device reset\n").is_ok();
+                    }
+                }
+            }
             if kind == Kind::Play && config.launch.auto_minimize {
                 if let Some(window) = output.app.get_webview_window("main") {
                     let _ = window.unminimize();
@@ -702,6 +723,11 @@ impl Runner {
                         format!("{error:#}")
                     }
                 }
+            };
+            let message = if safe_next {
+                format!("{message} The next Play starts once with frame generation and Anti-Lag off (safe start).")
+            } else {
+                message
             };
             output.note(&message);
             output.message(message);
@@ -921,6 +947,28 @@ fn first_start_prepare(root: &Path, cache_dir: &Path) -> bool {
         && !cache_dir.join("pipelines").join("created-pipelines.bin").exists()
 }
 
+/// In the launcher's logs folder after a Play that ended with a GPU device
+/// reset, so the next Play is a safe start ([`apply_safe_start`]). Removed by
+/// the next clean exit; the saved settings are never changed.
+const SAFE_START_MARKER: &str = "logs/safe-next-start";
+
+/// DXGI_ERROR_DEVICE_REMOVED (0x887A0005), DEVICE_HUNG (0x887A0006) and
+/// DRIVER_INTERNAL_ERROR (0x887A0020): the exits a safe start answers.
+fn device_lost(code: Option<i32>) -> bool {
+    matches!(code.map(|raw| raw as u32), Some(0x887A_0005 | 0x887A_0006 | 0x887A_0020))
+}
+
+/// One start with frame generation and Anti-Lag off, by their variables
+/// (which win over settings.ini), so the saved settings stay as they are.
+/// Crash-adaptive start after port-gellhorn's idea (624ae4b).
+fn apply_safe_start(child: &mut Command) {
+    child
+        .env_remove("LARP_XESS_FG")
+        .env_remove("LARP_MFG_UNLOCKER")
+        .env("LARP_FRAME_GENERATION", "off")
+        .env("LARP_ANTI_LAG", "off");
+}
+
 fn read_recent_crash_tail(root: &Path, data_dir: &Path) -> String {
     let mut candidates = Vec::new();
     if !data_dir.as_os_str().is_empty() {
@@ -1088,6 +1136,17 @@ mod tests {
         let message = diagnose_exit_code(Kind::Play, Some(0xE06D_7363_u32 as i32), "");
         assert!(message.contains("Update your AMD driver"), "{message}");
         assert!(!message.contains("exit code"), "{message}");
+    }
+
+    #[test]
+    fn only_device_resets_ask_for_a_safe_start() {
+        for code in [0x887A_0005u32, 0x887A_0006, 0x887A_0020] {
+            assert!(device_lost(Some(code as i32)), "{code:#x}");
+        }
+        for code in [0u32, 1, 0xC000_0005, 0x887A_0007, 0xC000_0409] {
+            assert!(!device_lost(Some(code as i32)), "{code:#x}");
+        }
+        assert!(!device_lost(None));
     }
 
     #[test]
