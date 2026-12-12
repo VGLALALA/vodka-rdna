@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.2 — car glass and a streaming crash
+
+- **Car glass no longer black or flickering on RX 6000/7000.** The breakable-glass pass was left out on every AMD card because AMD's compiler crashes on it on RX 9000; it is now made on RDNA 2 and RDNA 3 (tested on an RX 7900 XTX) and left out only on other AMD cards (`LARP_AMD_GLASS_PREPASS=1`/`0` overrides).
+- **No more `Breakpoint (0x80000003)` from failed file reads on PCs short of memory**: reads Windows refuses for want of a resource (`0x800705AA`) are retried for up to ~2 s instead of failing.
+
 ## 1.2.1 — frame generation at full speed, safer first start
 
 - **FSR frame generation no longer costs real frame rate.** Generated pictures present without waiting for vsync, and a late pacer shows only the newest picture (ported from Project ReVIve). On an RX 7900 XTX with FSR FG 2x the game went from ~42 fps to its 60 fps cap with 120 evenly spaced pictures a second (8.3 ms). `LARP_FG_PACE_MADE=1` adds ReVIve's GPU-completion pacing (off: it held the title at ~43 fps here).
