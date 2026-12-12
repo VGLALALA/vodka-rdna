@@ -74,6 +74,7 @@ VODKA 从不检查显卡是不是 AMD，所以 larp 的 AMD 版本里那些兼�
   - 像素着色器里的统一描述符索引从第一条 lane 读取（`LARP_HEAP_FIRST_LANE`）；
   - 跨组屏障的 UAV 设为全局一致（`LARP_COHERENT_VIEWS`）；
   - 被丢弃的像素在丢弃处直接退出（`LARP_NO_LIVE_QUADS`）；
+  - 在此基础上，所有像素都越过丢弃继续执行，被丢弃的像素在最后才丢弃，天空下的树叶不再有阶梯状描边（`LARP_KILLS_GO_ON`，larp #3535；RX 6000 显卡上默认关闭，设为 `all` 可开启；也可以填着色器哈希列表）；
   - 位域和宽乘法改用普通整数运算（`LARP_PLAIN_INTS`）；
   - 无法按 64 lane 翻译的程序改用 32 lane 的形式；
   - 管线编译线程最多 8 个，并跳过可破碎玻璃的预处理着色器（`LARP_AMD_GLASS_PREPASS=1` 可恢复）。

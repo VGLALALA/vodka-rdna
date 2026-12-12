@@ -206,6 +206,15 @@ fn build() -> &'static [u8; 32] {
             }
             hash.update(&[0]);
         }
+        // And `LARP_KILLS_GO_ON` as it comes out (larp #3535; not among the switches above):
+        // which of the programs `LARP_NO_LIVE_QUADS` takes have every lane go on past the kill
+        // (an AMD card's default but on RDNA 2), nothing where it takes no program: on another
+        // host, on RDNA 2 unset, and with `LARP_NO_LIVE_QUADS` off.
+        if let Some(value) = larp_shader::emit::kills_go_on_key() {
+            hash.update(b"LARP_KILLS_GO_ON=");
+            hash.update(value.as_bytes());
+            hash.update(&[0]);
+        }
         // And which clean-up passes ran over the translated code.
         hash.update(&larp_shader::emit::shader_opt().to_le_bytes());
         *hash.finalize().as_bytes()
