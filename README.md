@@ -86,6 +86,32 @@ VODKA never checked for an AMD card, so none of the workarounds larp's AMD build
 
 For GPU hangs around indirect lighting work, set `$env:LARP_GUARD_RT_DISPATCH = '1'` before launch. This routes 21 selected compute programs through the existing GPU argument clamp. It adds a compute pass and can drop invalid or over-budget work. Check the log for `RT lighting dispatch guard recorded` and compare the same save with the variable unset. This diagnostic option is off by default and does not address invalid memory references.
 
+### Testing ray-query hits on Radeon
+
+A ray that misses has no triangle or instance record. The translator now checks for a triangle hit before reading those fields. A downloaded replacement takes precedence over the translation and keeps its own code. For a device hang near `3592426e3e9142d8` or `b58eb3ca6ee46427`, you can build a separate pack with the same check in those two programs. This follows [saka-at/vicity#74](https://github.com/saka-at/vicity/pull/74). It leaves ray flags, loop limits and dispatch counts alone.
+
+From a source checkout of vodka-rdna on Windows, use Python 3.9 or newer, Git, a complete stock pack and DXC 1.8.2502.11 (Windows SDK 10.0.26100.0). Adjust the installation path and choose a new output folder.
+
+```powershell
+$install = 'D:\vodka-rdna-win64'
+$dxc = "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.0.26100.0\x64\dxc.exe"
+git clone --depth 1 --branch v0.5.5 https://github.com/skuza-oss/vodka.git "$env:TEMP\vodka-055"
+python .\scripts\build-rt-hit-guard.py --vodka "$env:TEMP\vodka-055" --dxc $dxc `
+    --stock "$install\shader-replace" --destination "$env:TEMP\vodka-guarded"
+```
+
+The tool checks the installed files, reproduces each original DXIL from the pinned Git revision, then checks the compiled branches in the two programs. It stops if the compiler gives different stock bytes or an unrecognized listing. For a separate comparison, `--all` also rebuilds eleven other programs with the same source pattern.
+
+After a successful build, use a fresh PowerShell window for one run.
+
+```powershell
+$env:LARP_SHADER_REPLACE = "$env:TEMP\vodka-guarded"
+$env:LARP_D3D12_DRED = '1'
+& 'D:\vodka-rdna-win64\play.ps1'
+```
+
+Check the folder and `refused=0` in the log. Compare the same save and settings with the stock pack. Close the window to discard the overrides. The first launch with a different pack can take longer as pipelines warm up.
+
 ## Requirements
 
 - **An AMD Radeon card** with Direct3D 12, Shader Model 6.6 and hardware ray tracing. Tested on an RX 7900 XTX only. On NVIDIA, use [VODKA](https://github.com/skuza-oss/vodka) itself.
