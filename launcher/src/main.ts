@@ -246,7 +246,8 @@ function compactGpuName(gpu: string | null | undefined): string {
 }
 
 function isNvidiaGpu(): boolean {
-  return !hardware?.gpu || /nvidia|geforce|rtx|gtx/i.test(hardware.gpu)
+  // vodka-rdna: a card that could not be read counts as AMD's.
+  return Boolean(hardware?.gpu && /nvidia|geforce|rtx|gtx/i.test(hardware.gpu))
 }
 
 function isIntelGpu(): boolean {
@@ -1554,11 +1555,11 @@ function renderUpscalingCallout(): string {
         <div class="callout-body">
           <span class="callout-icon">${icons.info}</span>
           <p class="callout-text">
-            <strong>Recommended Setup:</strong> Enable <strong>FSR Quality</strong> and <strong>FSR 2× Frame Generation</strong> for smooth 60+ FPS on AMD and Intel GPUs.
+            <strong>Recommended for AMD:</strong> <strong>FSR Quality</strong> with frame generation off. FSR 2× frame generation can be turned on afterwards; on some cards it costs more than it gives.
           </p>
         </div>
         <div class="callout-actions">
-          <button type="button" class="btn sm primary" data-action="apply-best-preset">Apply FSR 2× Setup</button>
+          <button type="button" class="btn sm primary" data-action="apply-best-preset">Apply FSR Quality</button>
         </div>
       </div>`
   }
@@ -3219,13 +3220,13 @@ function applyBestPreset(): void {
   } else {
     pendingSettingWrites.upscaler = 'fsr'
     pendingSettingWrites.upscaler_mode = 'quality'
-    pendingSettingWrites.frame_generation = '2x'
+    pendingSettingWrites.frame_generation = 'off'
     pendingSettingWrites.frame_generator = 'fsr'
     values.upscaler = 'fsr'
     values.upscaler_mode = 'quality'
-    values.frame_generation = '2x'
+    values.frame_generation = 'off'
     values.frame_generator = 'fsr'
-    void flushSettingWrites('FSR Quality + FSR FG 2×')
+    void flushSettingWrites('FSR Quality, frame generation off')
   }
   refreshSettingsViewPreservingFocus()
 }
@@ -4366,16 +4367,6 @@ function mountShell(): void {
             ).join('')}
           </nav>
           <div class="rail-footer">
-            <div class="rail-links">
-              <button type="button" class="rail-link fluxer" data-action="open-link" data-link="fluxer" title="Join the VODKA server on Fluxer">
-                <span class="rail-link-icon">${icons.chat}</span>
-                <span class="rail-link-text"><strong>Join Fluxer</strong><small>VODKA community</small></span>
-              </button>
-              <button type="button" class="rail-link kofi" data-action="open-link" data-link="kofi" title="Support VODKA on Ko-fi">
-                <span class="rail-link-icon">${icons.kofi}</span>
-                <span class="rail-link-text"><strong>Support VODKA</strong><small>Buy me a Ko-fi</small></span>
-              </button>
-            </div>
             <button type="button" class="rail-update-btn" id="rail-update-btn" data-action="check-update" title="Check for updates (vodka-rdna on GitHub)">
               <span class="rail-update-ver">v0.2.0</span>
               <span class="rail-update-label">Check updates</span>

@@ -576,7 +576,9 @@ pub fn install(app: &AppHandle, root: &Path, id: Option<&str>) -> Result<()> {
         return Ok(());
     }
     let mut errors = Vec::new();
-    for package in PACKAGES {
+    // vodka-rdna: "install all" takes what an AMD card uses. NVIDIA's DLSS,
+    // Streamline and MFG-Unlocker, and Intel's XeSS, stay single installs.
+    for package in PACKAGES.iter().filter(|p| matches!(p.id, "agility" | "sdl" | "fsr")) {
         let current = status(root, package);
         if current.status == State::Missing
             && let Err(error) = install_one(app, &client, root, package, &current)
