@@ -23,6 +23,7 @@ Packages a checkout with uncommitted changes to tracked files (test builds only)
 param(
     [string]$TargetDir = $env:CARGO_TARGET_DIR,
     [switch]$SkipBuild,
+    [switch]$SkipInstaller,
     [switch]$AllowDirty,
     [switch]$Help
 )
@@ -57,6 +58,25 @@ function Find-Dxc {
         Select-Object -First 1
     if ($command) { return $command.Source }
     throw 'DXC could not be found. Install the Windows or Vulkan SDK, or set DXC to dxc.exe.'
+}
+
+function Find-Makensis {
+    if ($env:MAKENSIS) {
+        $command = Get-Command -Name $env:MAKENSIS -CommandType Application -ErrorAction SilentlyContinue |
+            Select-Object -First 1
+        if (-not $command) { throw "MAKENSIS points to '$env:MAKENSIS', which could not be found." }
+        return $command.Source
+    }
+    $command = Get-Command -Name makensis.exe -CommandType Application -ErrorAction SilentlyContinue |
+        Select-Object -First 1
+    if ($command) { return $command.Source }
+    foreach ($candidate in @(
+        (Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe'),
+        (Join-Path $env:ProgramFiles 'NSIS\makensis.exe')
+    )) {
+        if ($candidate -and (Test-Path -LiteralPath $candidate -PathType Leaf)) { return $candidate }
+    }
+    throw 'NSIS makensis.exe could not be found. Install NSIS, set MAKENSIS, or pass -SkipInstaller.'
 }
 
 # The build IDs (`VODKA-BUILD-ID:<commit12>-<yyyyMMddHHmmss>;`) found in an executable's bytes.
@@ -192,22 +212,25 @@ Assert-BuildId 'vodka.exe' ([IO.File]::ReadAllBytes($exe)) $buildId
 Assert-BuildId 'vodka-launcher.exe' ([IO.File]::ReadAllBytes($launcherExe)) $buildId
 
 # No replacement shaders in this repository or its release: the launcher and play.ps1 download
-# VODKA v0.5.5's own (scripts/shader-pack.sha256 lists them). Only that list is shipped.
+# VODKA v0.6.1's own (scripts/shader-pack.sha256 lists them). Only that list is shipped.
 $shaderFiles = @()
 
 
 $package = 'vodka-rdna-win64'
 $zipName = "$package.zip"
+$setupName = 'VODKA-Setup.exe'
 $dist = Join-Path $repo 'dist'
 $release = Join-Path $dist $package
 $stage = Join-Path $dist ('.release-' + [guid]::NewGuid().ToString('N') + '.part')
 $payload = Join-Path $stage $package
 $backup = Join-Path $stage 'previous'
+$makensis = if (-not $SkipInstaller) { Find-Makensis } else { $null }
 
 $rootFiles = @('vodka.exe', 'vodka-launcher.exe', 'LICENSE', 'README.md', 'README.zh-CN.md', 'CHANGELOG.md', 'play.ps1')
 $subfolders = @{
     'scripts' = '^(get-runtimes\.ps1|shader-pack\.sha256)$'
     'licenses' = '^(D3D12MA-(LICENSE|NOTICES)|VI-Ultrawide-CREDITS)\.txt$'
+    'pipelines-list' = '^(created-pipelines\.bin|quad-pipelines\.txt)$'
 }
 $copies = [ordered]@{
     'LICENSE' = 'LICENSE'
@@ -220,6 +243,17 @@ $copies = [ordered]@{
     'licenses/D3D12MA-LICENSE.txt' = 'crates\larp-gpu\d3d12ma\LICENSE.txt'
     'licenses/D3D12MA-NOTICES.txt' = 'crates\larp-gpu\d3d12ma\NOTICES.txt'
     'licenses/VI-Ultrawide-CREDITS.txt' = 'crates\larp-ultrawide\CREDITS.txt'
+}
+# The list of the game's pipelines, when the owner put one in pipelines-list/ (not in the
+# repository; see pipelines-list/README.md): hashes and render state only. Its shaders
+# (created-shaders.bin) are game code and never shipped; prepare-shaders makes them locally.
+foreach ($name in @('created-pipelines.bin', 'quad-pipelines.txt')) {
+    if (Test-Path -LiteralPath (Join-Path $repo "pipelines-list\$name") -PathType Leaf) {
+        $copies["pipelines-list/$name"] = "pipelines-list\$name"
+    }
+}
+if (Test-Path -LiteralPath (Join-Path $repo 'pipelines-list\created-shaders.bin')) {
+    Write-Warning 'pipelines-list\created-shaders.bin holds the game''s own shaders: it is never shipped.'
 }
 
 # A release folder where someone installed runtimes or copied personal data is in use.
@@ -293,8 +327,36 @@ try {
     }
 
     $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLowerInvariant()
+    $sumLines = New-Object System.Collections.Generic.List[string]
+    $sumLines.Add("$hash  $zipName")
+
+    $setup = $null
+    if ($makensis) {
+        $nsi = Join-Path $PSScriptRoot 'vodka-setup.nsi'
+        $icon = Join-Path $launcherDir 'src-tauri\icons\icon.ico'
+        $setup = Join-Path $stage $setupName
+        # Derive the uninstaller from the ZIP allowlist. User scripts and
+        # custom replacements can share the same directories.
+        $uninstallFiles = Join-Path $stage 'uninstall-files.nsh'
+        $deletes = foreach ($entryName in $entryNames) {
+            if ($entryName -notmatch '^[a-zA-Z0-9_./-]+$' -or $entryName.Contains('..')) {
+                throw "Unexpected package name: $entryName"
+            }
+            'Delete "$INSTDIR\' + $entryName.Replace('/', '\') + '"'
+        }
+        Set-Content -LiteralPath $uninstallFiles -Value $deletes -Encoding ascii
+        Invoke-Build $repo @{} {
+            & $makensis /V2 "/DVERSION=$version" "/DPAYLOAD=$payload" "/DICON=$icon" "/DOUTFILE=$setup" "/DUNINSTALL_FILES=$uninstallFiles" $nsi
+        }
+        if (-not (Test-Path -LiteralPath $setup -PathType Leaf) -or (Get-Item -LiteralPath $setup).Length -lt 1MB) {
+            throw "NSIS installer '$setup' is missing or unexpectedly small."
+        }
+        $setupHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $setup).Hash.ToLowerInvariant()
+        $sumLines.Add("$setupHash  $setupName")
+    }
+
     $sums = Join-Path $stage 'SHA256SUMS.txt'
-    Set-Content -LiteralPath $sums -Value "$hash  $zipName" -Encoding ascii
+    Set-Content -LiteralPath $sums -Value $sumLines -Encoding ascii
 
     if (Test-Path -LiteralPath $release) { [IO.Directory]::Move($release, $backup) }
     try {
@@ -304,6 +366,9 @@ try {
         throw
     }
     Move-Item -LiteralPath $zip -Destination (Join-Path $dist $zipName) -Force
+    if ($setup) {
+        Move-Item -LiteralPath $setup -Destination (Join-Path $dist $setupName) -Force
+    }
     Move-Item -LiteralPath $sums -Destination (Join-Path $dist 'SHA256SUMS.txt') -Force
 } finally {
     $preserveBackup = (Test-Path -LiteralPath $backup) -and -not (Test-Path -LiteralPath $release)
@@ -317,4 +382,5 @@ try {
     }
 }
 
-Write-Host "Wrote $(Join-Path $dist $zipName) and SHA256SUMS.txt: v$version, build $buildId ($(@($shaderFiles).Count) shader files)."
+$installerNote = if ($makensis) { ", $(Join-Path $dist $setupName)" } else { '' }
+Write-Host "Wrote $(Join-Path $dist $zipName)$installerNote and SHA256SUMS.txt: v$version, build $buildId ($(@($shaderFiles).Count) shader files)."

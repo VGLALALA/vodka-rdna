@@ -16,7 +16,7 @@
 - Not tested on any other card. RX 6000 and RX 9000 cards may need more work.
 - The very first start, while pipelines were still being made as the world appeared, once ended with the driver resetting the card (`0x887A0006`). Starts after that ran clean. If it happens to you, start it again.
 - The release has VODKA's launcher (`vodka-launcher.exe`), set to update only from this fork's releases, and `play.ps1` for starting from the command line: see [Quick start](#quick-start).
-- Based on VODKA v0.5.5.
+- Based on VODKA v0.6.1.
 
 ## Quick start
 
@@ -30,7 +30,7 @@
 
    The game folder is the one that holds `game_scarlett_master.exe`. It is remembered, so later starts need only `.\play.ps1`.
 4. **The first start**
-   - It downloads VODKA's replacement shaders from [VODKA's own v0.5.5 release](https://github.com/skuza-oss/vodka/releases/tag/v0.5.5), and Microsoft's Direct3D 12 runtime and AMD FidelityFX from their publishers (`get-runtimes.ps1`, which checks each file against a pinned SHA-256; the launcher does the same on its Runtimes page). This repository and its releases hold no shaders.
+   - It downloads VODKA's replacement shaders from [VODKA's own v0.6.1 release](https://github.com/skuza-oss/vodka/releases/tag/v0.6.1), and Microsoft's Direct3D 12 runtime and AMD FidelityFX from their publishers (`get-runtimes.ps1`, which checks each file against a pinned SHA-256; the launcher does the same on its Runtimes page). This repository and its releases hold no shaders.
    - The release's `play.ps1` and the launcher keep the shaders in `shader-replace` beside `vodka.exe`.
    - Then the game window opens and compiles shaders and pipelines at the start screen. That took about 10 minutes on a Ryzen 7 9800X3D; expect up to 25. Press A (or Enter) at the start screen; the game goes on when the compiling is done.
    - If the game closes during this first start, run `play.ps1` again. What was compiled is kept, and later starts take under a minute.
@@ -98,7 +98,9 @@ For GPU hangs around indirect lighting work, set `$env:LARP_GUARD_RT_DISPATCH = 
 
 For starting the game, see [Quick start](#quick-start) above. The guide below is VODKA's own: file names such as `vodka-win64.zip` are VODKA's release's (here `vodka-rdna-win64.zip`), and the launcher updates from vodka-rdna's releases, not VODKA's. The NVIDIA parts (DLSS, Streamline, MFG-Unlocker, Reflex) do nothing on an AMD card; use FSR.
 
-Download `vodka-win64.zip` and `SHA256SUMS.txt` from the same release. Compare the listed hash with the output of `Get-FileHash -Algorithm SHA256 .\vodka-win64.zip`, then extract the ZIP to a writable folder outside your game directory.
+For a per-user Windows installation, download `VODKA-Setup.exe` and `SHA256SUMS.txt` from the same release. Compare the installer hash using `Get-FileHash -Algorithm SHA256 .\VODKA-Setup.exe` before running it. Choose a dedicated VODKA folder.
+
+For a portable installation, download `vodka-win64.zip` and `SHA256SUMS.txt` from the same release. Compare the listed hash with the output of `Get-FileHash -Algorithm SHA256 .\vodka-win64.zip`, then extract the ZIP to a writable folder outside your game directory.
 
 ### GUI launcher
 
@@ -126,6 +128,12 @@ Run `.\vodka.exe config` to see the active data and cache paths. On Windows they
 Set `$env:LARP_FSR_FG_VERSION = '3.1'` before launching to try a different interpolation provider without changing the FSR upscaler. The first matching version in the FidelityFX list wins. You can also specify an exact version such as `3.1.6`. Check the frame generation context line in the log for the version actually used.
 
 This option does not enable frame generation. Enable FSR 2× in F10 to test it. If the requested provider is unavailable or refuses creation, the runtime logs a warning and uses the SDK default. Unset the variable or set it to `default` to restore automatic selection.
+
+### Keeping the HUD separate at 4K with FSR frame generation
+
+If the minimap or text distorts when the camera moves at 3840×2160, try `$env:LARP_4K_UI_PLANE = '1'` before launching. Enable FSR 2× as usual. The game renders the interface separately so the presenter can draw it over both the interpolated scene and the original scene. The log reports `FSR 4K: submitted generated scene with UI composited after interpolation` on the first successful submission. If the expected plane is missing, FSR skips interpolation for that frame.
+
+This option reserves an additional 64 MiB for the title's back buffers at 3840×2160, plus the presenter's copy of the overlay. It stays active for the session even if you toggle FG off. Unset the variable and restart to restore the stock layout. Other output sizes keep their existing layout.
 
 ### Native DLSS Frame Generation on RTX 20/30/40/50 (Built-in MFG-Unlocker)
 
@@ -170,6 +178,12 @@ VODKA ships with native 1:1 raw mouse aiming, context-aware per-seat driving/boa
 > **In-game preset:** Set the game's in-game controller scheme (**Pause → Settings → Controls**) to **`Classic`** (the game's stock default on fresh saves) so `Shift` = Sprint, `Ctrl` = Crouch, `Space` = Jump/Handbrake, `R` = Reload, `Q` = Cover, and PC key-cap prompts match out of the box.
 
 - **Live hotkeys:** `F5` Force On-Foot toggle · `F6` cursor lock/unlock · `F7` First-Person View · `F8` cycle vehicle camera auto-center (`auto` 1.5 s / `off` / `on`) · `[` / `]` live AimSensitivity · `F9` performance HUD · `F10` settings & live Controls · `Alt+Enter` borderless fullscreen toggle.
+
+### Deferring upscaler changes
+
+If changing upscaler or render scale in F10 causes a device reset during play, try `$env:LARP_DEFER_UPSCALER_RESET = '1'` before starting the game. F10 still saves both choices, but marks them for the next launch. Restart to apply them. Frame generation and unrelated live options keep their usual behavior.
+
+Leave this variable unset for normal live switching on supported setups. This workaround only avoids the in-session resize. It cannot prevent device loss during other GPU work.
 
 ### Post-Processing & Screen Effects
 
@@ -237,6 +251,28 @@ To pre-translate shaders into the active `LARP_CACHE_DIR\shaders` cache before l
 .\vodka.exe prepare-shaders 'F:\Games\Xbox Series Title' --pipelines
 ```
 
+## Diagnosing long frames
+
+Keep the shader cache when updating. The first launch can take longer while VODKA refreshes the pipeline manifest. It loads previously used pipelines and shadow casters while there is enough free RAM and Windows commit space.
+
+The log reports frame intervals of 65 ms or more after startup. Search for `hitch: frame interval` and `DLSS frame generation: paused`. Times are in milliseconds. The preparation, wait and presentation counters can overlap, so adding them can overstate the delay.
+
+Optional environment variables for troubleshooting are listed below. Restart the game after changing one.
+
+| Variable | Effect |
+| --- | --- |
+| `LARP_HITCH_MS=100` | Log frames of 100 ms or longer. Set to `0` to disable these reports. |
+| `LARP_THIN_PRIORITY=normal` | Restore the previous translator thread priority and Windows power policy. |
+| `LARP_BG_ECORES=0` | Disable background efficiency-core placement on hybrid CPUs. |
+| `LARP_IN_WORLD_PIPELINE_WORKERS=2` | Limit pipeline workers after startup to two, capped by the startup worker count. |
+| `LARP_LAZY_PIPELINES=1` | Skip replay of the full pipeline list. Compute, bake, cull and previously used graphics pipelines still load at startup. Leave Lazy Pipeline Compilation off for the smoothest first visit to a scene. |
+| `LARP_PIPELINE_BANNER=startup` | Show compilation progress only during startup. The launcher's hide option still takes precedence. |
+| `LARP_KEEP_GRAPHICS_PIPELINES=base` | Keep extra base pipelines in RAM. `all` adds quad variants. Both can increase startup time and memory use. Extra retention stops below 4 GiB of physical or commit headroom. Leave unset for selective preloading. |
+| `LARP_RR_PREWARM_SR=0` | Skip early creation of the fallback upscaler on high-memory GPUs. |
+| `LARP_DLSS_KEEP_SR=0` | Release Super Resolution while Ray Reconstruction is active to conserve VRAM. A transition can take longer. |
+
+Scheduling, pipeline retention and long-frame diagnostics incorporate work from [recompdev/Tequila v0.1.0](https://github.com/recompdev/tequila/tree/b1bafc74a939a183e36f98b175cb277c15a50b1f) under the GNU GPL.
+
 ## Build from source
 
 Install Rust via rustup, Visual Studio Build Tools with the C++ x64 workload and Windows SDK, and an x64 DirectX Shader Compiler. This checkout specifies its Rust toolchain in `rust-toolchain.toml`. The packaging script looks for DXC in `DXC`, the Windows Kits, the Vulkan SDK under `C:\VulkanSDK`, and PATH, in that order. Set `DXC` explicitly if you need a specific compiler version.
@@ -245,7 +281,7 @@ Install Rust via rustup, Visual Studio Build Tools with the C++ x64 workload and
 .\scripts\build-release.ps1
 ```
 
-The script builds `vodka.exe` with `-C target-cpu=x86-64-v3`, and writes `dist\vodka-rdna-win64`, its ZIP, and `dist\SHA256SUMS.txt`. The replacement shaders are not part of it: `scripts\shader-pack.sha256` lists VODKA v0.5.5's, which the launcher and `play.ps1` download. Use `-TargetDir` to choose the Cargo output location or `-SkipBuild` to repackage an existing compatible release build. To run a source build, extract the resulting ZIP outside the checkout and follow the quick start.
+The script builds `vodka.exe` with `-C target-cpu=x86-64-v3`, and writes `dist\vodka-rdna-win64`, its ZIP, and `dist\SHA256SUMS.txt`. The replacement shaders are not part of it: `scripts\shader-pack.sha256` lists VODKA v0.6.1's, which the launcher and `play.ps1` download. Use `-TargetDir` to choose the Cargo output location or `-SkipBuild` to repackage an existing compatible release build. To run a source build, extract the resulting ZIP outside the checkout and follow the quick start.
 
 For a launcher build, install Node.js, pnpm, and WebView2. In `launcher\`, run `pnpm install` and `pnpm tauri build`. The packager bundles the launcher as `vodka-launcher.exe` when available.
 

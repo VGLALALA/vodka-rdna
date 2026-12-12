@@ -76,8 +76,10 @@ impl Opt {
             When::Now | When::Reset if !live && self.def.target.in_block() => {
                 When::Start("no hook of the condition of the settings manager's update")
             }
-            When::Reset if matches!(self.def.target, Target::Upscaler | Target::UpscalerScale) && !larp_gpu::dlss::live() => {
-                When::Start("none of DLSS, FSR and XeSS is there, or no hook of the title's frame reset")
+            When::Reset if matches!(self.def.target, Target::Upscaler | Target::UpscalerScale) => {
+                static DEFER: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+                let defer = *DEFER.get_or_init(|| larp_core::switch::on("LARP_DEFER_UPSCALER_RESET"));
+                upscaler_when(larp_gpu::dlss::live(), defer)
             }
             w => w,
         }
@@ -231,6 +233,7 @@ fn env(s: &Setting) -> Option<(String, f64)> {
         },
         // One of the option's own values, by its text.
         Target::Reflex | Target::AntiLag => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(text.trim())).map(|c| c.value),
+        Target::FrameWarp => larp_gpu::framewarp::Mode::parse(&text).map(|m| f64::from(m as u8)),
         // The same, or the variable's numbers: 0 none, 1 or 2 one picture
         // to each frame, 3 two, 4 three.
         Target::FrameGeneration => match text.trim() {
@@ -287,6 +290,9 @@ fn ours(target: Target, value: Option<f64>) {
             Some(2.0) => Mode::Boost,
             _ => Mode::On,
         }),
+        Target::FrameWarp => larp_gpu::framewarp::set_mode(larp_gpu::framewarp::Mode::from_u8(
+            value.unwrap_or(0.0) as u8,
+        )),
         Target::FrameGeneration => {
             larp_gpu::dlssfg::ask(value.unwrap_or(0.0) as u32);
         }
@@ -325,6 +331,7 @@ fn ours_status(target: Target) -> String {
     match target {
         Target::Reflex => larp_gpu::reflex::status(),
         Target::AntiLag => larp_gpu::antilag::status(),
+        Target::FrameWarp => larp_gpu::framewarp::status(),
         Target::FrameGeneration => larp_gpu::dlssfg::status(),
         Target::Upscaler | Target::UpscalerScale => larp_gpu::dlss::status(),
         Target::Sharpening | Target::Sharpener => larp_gpu::sharpen::status(),
@@ -658,6 +665,7 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             Target::UpscalerScale
             | Target::Reflex
             | Target::AntiLag
+            | Target::FrameWarp
             | Target::Upscaler
             | Target::Sharpening
             | Target::Sharpener
@@ -694,6 +702,7 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             Target::UpscalerScale
             | Target::Reflex
             | Target::AntiLag
+            | Target::FrameWarp
             | Target::Upscaler
             | Target::Sharpening
             | Target::Sharpener
@@ -951,7 +960,7 @@ fn listed_within(w: u32, h: u32) -> (u32, u32) {
 /// size the title does not list (16:10): `larp-ultrawide` reads this layer's
 /// detour of the settings apply as a fork that forces 3840x2160 here, and
 /// maps its UI from that size; at 4K it is
-/// off, as the stock budget expects (a flag the title saved from a run at
+/// off unless the run explicitly budgets a separate 4K plane (a flag from a run at
 /// another size would otherwise stay on). The size is the run's, from its
 /// first apply: the title makes its back buffers once.
 ///
@@ -984,7 +993,7 @@ unsafe fn ui_layout(block: *mut u8, first: bool) {
         }
         match *run {
             (0, _) | (_, 0) => {}
-            (3840, 2160) => write(block, 0x638, Kind::Bool, 0.0),
+            (3840, 2160) if !larp_gpu::dlssfg::separate_4k_ui() => write(block, 0x638, Kind::Bool, 0.0),
             _ => {
                 write(block, 0x638, Kind::Bool, 1.0);
                 write(block, 0x63C, Kind::U32, 3840.0);
@@ -1126,9 +1135,33 @@ fn thread() -> String {
     let id = unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() };
     format!("thread {id}")
 }
+
+/// The menu writes the new value to disk in all three cases. On affected
+/// cards avoid reallocating upscaler targets while frames are in flight.
+fn upscaler_when(live: bool, defer: bool) -> When {
+    if !live {
+        When::Start("none of DLSS, FSR and XeSS is there, or no hook of the title's frame reset")
+    } else if defer {
+        When::Start("upscaler changes deferred by LARP_DEFER_UPSCALER_RESET")
+    } else {
+        When::Reset
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn upscaler_reset_can_be_deferred_without_disabling_live_frame_generation() {
+        assert_eq!(upscaler_when(true, false), When::Reset);
+        assert!(matches!(upscaler_when(true, true), When::Start(_)));
+        assert!(matches!(upscaler_when(false, false), When::Start(_)));
+        assert!(matches!(upscaler_when(false, true), When::Start(_)));
+        let def = SETTINGS.iter().find(|s| s.key == "frame_generation").unwrap();
+        let opt = Opt { def, wanted: None, running: None, queued: None, title: None, env: None };
+        assert_eq!(opt.when(true), When::Now);
+    }
 
     #[test]
     fn the_output_settles_once_and_a_fallback_holds_at_later_applies() {

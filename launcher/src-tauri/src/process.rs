@@ -722,6 +722,9 @@ impl Runner {
             Kind::Play => {
                 warn_foreign_shaders(config, root, output);
                 ensure_nvprofile(&config.paths.larp_exe, root, output);
+                if first_start_prepare(root, &config.paths.cache_dir) {
+                    self.prepare_first_start(config, root, output)?;
+                }
             }
             Kind::Shaders => {
                 warn_foreign_shaders(config, root, output);
@@ -765,6 +768,35 @@ impl Runner {
             return Ok(report);
         }
         Ok(report)
+    }
+
+    /// The first Play with a release's list of pipelines and no cache that
+    /// took it: Prepare Shaders runs first, so the game's own shaders for
+    /// the listed pipelines are read from the game files and the world's
+    /// pipelines are made while the menu shows. A failed preparation only
+    /// leaves the start slower; a cancel stops the Play.
+    fn prepare_first_start(&self, config: &Config, root: &Path, output: &mut Output) -> Result<()> {
+        output.note("First start: preparing shaders from your game files (once; later starts skip this)");
+        output.status.kind = Kind::Shaders;
+        output.message("First start: preparing shaders");
+        let mut prepare = prepare_command(config, root, Kind::Shaders)?;
+        prepare
+            .arg("prepare-shaders")
+            .arg(&config.paths.game_dir)
+            .arg("--pipelines");
+        let report = self.execute(prepare, output, false);
+        output.status.kind = Kind::Play;
+        output.status.done = None;
+        output.status.total = None;
+        ensure!(!self.active.lock().unwrap().cancelled, "Operation canceled");
+        match report {
+            Ok(report) if report.exit.success() => output.note("First start: shaders prepared"),
+            Ok(_) => output.note("First start: shader preparation failed; the game compiles its pipelines itself"),
+            Err(error) => output.note(format!(
+                "First start: shader preparation failed ({error:#}); the game compiles its pipelines itself"
+            )),
+        }
+        Ok(())
     }
 
     fn execute(&self, mut command: Command, output: &mut Output, minimize_window: bool) -> Result<RunReport> {
@@ -878,6 +910,15 @@ impl Runner {
             fault,
         })
     }
+}
+
+/// Whether Play prepares shaders first ([`Runner::prepare_first_start`]): the
+/// release ships `pipelines-list/created-pipelines.bin` beside vodka.exe and
+/// the cache has not taken it yet (vodka.exe copies it into `pipelines/` at
+/// its first run or preparation, so this holds once).
+fn first_start_prepare(root: &Path, cache_dir: &Path) -> bool {
+    root.join("pipelines-list").join("created-pipelines.bin").is_file()
+        && !cache_dir.join("pipelines").join("created-pipelines.bin").exists()
 }
 
 fn read_recent_crash_tail(root: &Path, data_dir: &Path) -> String {
@@ -1019,15 +1060,15 @@ fn diagnose_cpp_exception(kind: Kind, crash_tail: &str) -> String {
     }
     message.push_str(". ");
     let hint = if lower.contains("887a0005") || lower.contains("887a0006") || lower.contains("887a0007") {
-        "The GPU driver reset: run Apply NVIDIA Profile in Settings -> Advanced, use Series S on 8 GB cards, and close browsers and overlays."
+        "The GPU driver reset: start the game again (compiled shaders are kept), keep frame generation off, update the AMD driver, use Series S on 8 GB cards, and close browsers and overlays."
     } else if lower.contains("d3d12 xdxr error") || lower.contains("887e0003") {
-        "D3D12 / Agility SDK initialization failed: open Runtimes -> verify Direct3D 12 Agility SDK, set vodka.exe to High Performance NVIDIA GPU in Windows Graphics Settings, and close overlays (RivaTuner/MSI Afterburner)."
+        "Direct3D 12 could not start: the D3D12 folder beside vodka.exe holds another version of the Agility SDK (0x887E0003). Open Runtimes, select Direct3D 12 Agility SDK and reinstall it (or delete the D3D12 folder and press Install All). Also set vodka.exe to the high-performance GPU in Windows Graphics Settings and close overlays (RivaTuner/MSI Afterburner)."
     } else if lower.contains("8007000e") || lower.contains("bad_alloc") || lower.contains("out of memory") {
         "Windows ran out of memory: set your pagefile to System Managed and close other heavy apps."
     } else if lower.contains("sl.") || lower.contains("mfgunlocker") || lower.contains("nvngx") {
-        "It came from DLSS / Frame Generation: turn off Built-in MFG-Unlocker or Frame Generation and update your NVIDIA driver."
+        "It came from frame generation: turn Frame Generation off and update your GPU driver."
     } else {
-        "Update your GPU driver, try with Frame Generation and Built-in MFG-Unlocker off, and click Play again. If it keeps happening, report it on GitHub with your logs (Console -> Open Logs Folder)."
+        "Update your AMD driver, try with Frame Generation off, and click Play again. If it keeps happening, report it on GitHub with your logs (Console -> Open Logs Folder)."
     };
     message.push_str(hint);
     message
@@ -1042,9 +1083,10 @@ mod tests {
         let tail = "unhandled exception 0xe06d7363 at KERNELBASE.dll+0xc569a (C++ .J = 0x887e0003 thrown)\ntitle said: D3D12 XDXR Error:";
         let message = diagnose_exit_code(Kind::Play, Some(0xE06D_7363_u32 as i32), tail);
         assert!(message.contains("0xE06D7363"), "{message}");
+        assert!(message.contains("reinstall it"), "{message}");
         assert!(message.contains("D3D12 XDXR Error:"), "{message}");
         let message = diagnose_exit_code(Kind::Play, Some(0xE06D_7363_u32 as i32), "");
-        assert!(message.contains("Update your GPU driver"), "{message}");
+        assert!(message.contains("Update your AMD driver"), "{message}");
         assert!(!message.contains("exit code"), "{message}");
     }
 
@@ -1065,6 +1107,21 @@ mod tests {
         assert!(text.contains("internal VODKA error (0x00000065)"));
         assert!(text.contains("opt.rs:4211"));
         assert!(!text.contains("VRAM"));
+    }
+
+    #[test]
+    fn the_first_play_with_a_shipped_list_prepares_once() {
+        let root = std::env::temp_dir().join(format!("vodka-first-start-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let (exe_dir, cache) = (root.join("vodka"), root.join("cache"));
+        fs::create_dir_all(exe_dir.join("pipelines-list")).unwrap();
+        assert!(!first_start_prepare(&exe_dir, &cache), "no shipped list");
+        fs::write(exe_dir.join("pipelines-list").join("created-pipelines.bin"), b"VICPSOS1").unwrap();
+        assert!(first_start_prepare(&exe_dir, &cache));
+        fs::create_dir_all(cache.join("pipelines")).unwrap();
+        fs::write(cache.join("pipelines").join("created-pipelines.bin"), b"VICPSOS1").unwrap();
+        assert!(!first_start_prepare(&exe_dir, &cache), "the cache took the list");
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
