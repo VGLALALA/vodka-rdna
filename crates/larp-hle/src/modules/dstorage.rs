@@ -1441,6 +1441,24 @@ fn read_into(request: &Request, out: &mut [u8]) -> Result<(), HRESULT> {
     stats::timed(Phase::Read, || read_from(request, out))
 }
 
+/// The waits between reads that Windows refused for want of a resource, in ms.
+const RETRY_WAITS: [u64; 8] = [2, 5, 10, 20, 50, 100, 300, 1000];
+
+/// ERROR_NO_SYSTEM_RESOURCES (1450), ERROR_NONPAGED_SYSTEM_RESOURCES (1451),
+/// ERROR_PAGED_SYSTEM_RESOURCES (1452), ERROR_WORKING_SET_QUOTA (1453),
+/// ERROR_COMMITMENT_LIMIT (1455), ERROR_NOT_ENOUGH_MEMORY (8),
+/// ERROR_OUTOFMEMORY (14): a read that may succeed a moment later.
+fn transient(error: &std::io::Error) -> bool {
+    matches!(error.raw_os_error(), Some(8 | 14 | 1450 | 1451 | 1452 | 1453 | 1455))
+}
+
+fn retried(error: &std::io::Error) {
+    static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if !SAID.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        tracing::warn!(%error, "dstorage: Windows refused a read for want of a resource; it is read again after a wait (said once)");
+    }
+}
+
 fn read_from(request: &Request, out: &mut [u8]) -> Result<(), HRESULT> {
     if request.options & MEMORY_SOURCE != 0 {
         // SAFETY: the title's source holds `out.len()` bytes until completion.
@@ -1452,6 +1470,7 @@ fn read_from(request: &Request, out: &mut [u8]) -> Result<(), HRESULT> {
     let owned = entry.reader();
     let file = owned.as_ref().unwrap_or(&entry.file);
     let mut done = 0;
+    let mut waited = 0;
     let result = loop {
         if done == out.len() {
             break Ok(());
@@ -1459,6 +1478,14 @@ fn read_from(request: &Request, out: &mut [u8]) -> Result<(), HRESULT> {
         match file.seek_read(&mut out[done..], request.offset + done as u64) {
             Ok(0) => break Err(END_OF_FILE),
             Ok(n) => done += n,
+            // Windows out of a kernel resource for the moment (seen on PCs
+            // short of memory as hundreds of failed reads, then the title's
+            // assertion): wait and read again, for about two seconds at most.
+            Err(error) if transient(&error) && waited < RETRY_WAITS.len() => {
+                retried(&error);
+                std::thread::sleep(std::time::Duration::from_millis(RETRY_WAITS[waited]));
+                waited += 1;
+            }
             Err(error) => break Err(from_win32(&error)),
         }
     };
@@ -1553,6 +1580,15 @@ pub(crate) fn module() -> HleModule {
 #[cfg(test)]
 mod queue_tests {
     use super::*;
+
+    #[test]
+    fn reads_refused_for_want_of_a_resource_are_tried_again() {
+        assert!(transient(&std::io::Error::from_raw_os_error(1450)));
+        assert!(transient(&std::io::Error::from_raw_os_error(1455)));
+        assert!(!transient(&std::io::Error::from_raw_os_error(2)));
+        assert!(!transient(&std::io::Error::from_raw_os_error(38)));
+        assert!(RETRY_WAITS.iter().sum::<u64>() < 2000);
+    }
 
     /// A mip buffer's destination is written whole: what the request does
     /// not bring is zeros, whatever the buffer held before.
