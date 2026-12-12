@@ -167,6 +167,12 @@ In **Settings → Graphics → Post-Processing & Screen Effects** (also in `sett
 
 All five shader/hook toggles default to **On** (leaving the title's look and full shader cache untouched until toggled off).
 
+### Trees disappearing as you approach
+
+If a distant tree disappears before its detailed model loads, start by setting **Tree quality** and **Imposter quality** to `default` in F10. On the Series X profile tested here, both defaults resolved to Medium. Higher settings can leave a gap during the transition. This was also [reported upstream](https://github.com/larpcity/larp/issues/2973) and [reproduced on an RX 9070 XT](https://github.com/larpcity/larp/commit/4ee9016).
+
+To check the change, restart the game and drive past the same trees at the same speed. Keep render resolution, upscaler and object distance fixed. If the tree stays visible but the background looks soft, try turning off **Depth of field** in F10 and restarting. Compare **Heat haze** separately if distant objects shimmer. Both effects are experimental.
+
 ## vodka's own measurements (NVIDIA)
 
 These are vodka's figures on an RTX 3070, kept for reference. For AMD, see [Performance on AMD](#performance-on-amd).
