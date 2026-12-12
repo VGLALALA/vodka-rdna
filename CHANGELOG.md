@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.0 — AMD Anti-Lag 2
 
 - **AMD Anti-Lag 2** (`anti_lag` in F10 and settings.ini, `LARP_ANTI_LAG`, launcher option; on by default on Radeon, Adrenalin 24 or newer): the driver delays each game tick so input is read as late as the card allows. A port of AMD's Anti-Lag 2 SDK (MIT); frame generation presents are marked; paused while XeSS frame generation uses Intel XeLL.
 
