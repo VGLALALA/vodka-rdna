@@ -4,7 +4,9 @@ Downloads and verifies the Windows x64 runtimes from their publishers.
 .PARAMETER Destination
 Directory containing vodka.exe. Defaults to the parent of the scripts directory.
 .PARAMETER Components
-Runtimes to install. Defaults to D3D12, DLSS, Streamline, MFG, FSR, and SDL3.
+Runtimes to install. Defaults to Shaders, D3D12, DLSS, Streamline, MFG, FSR, and SDL3.
+Shaders is VODKA's replacement shaders from VODKA's own v0.5.5 release (skuza-oss/vodka), each
+file checked against shader-pack.sha256 beside this script.
 Use DLSSRR and DLSSINT8 to install the optional DLSS runtimes.
 .EXAMPLE
 .\scripts\get-runtimes.ps1 -Components D3D12,DLSS,Streamline,MFG,SDL3
@@ -16,8 +18,8 @@ Use DLSSRR and DLSSINT8 to install the optional DLSS runtimes.
 [CmdletBinding(SupportsShouldProcess)]
 param(
     [string]$Destination = (Join-Path $PSScriptRoot '..'),
-    [ValidateSet('D3D12', 'DLSS', 'DLSSRR', 'DLSSINT8', 'Streamline', 'MFG', 'FSR', 'XeSS', 'SDL3')]
-    [string[]]$Components = @('D3D12', 'DLSS', 'Streamline', 'MFG', 'FSR', 'XeSS', 'SDL3'),
+    [ValidateSet('Shaders', 'D3D12', 'DLSS', 'DLSSRR', 'DLSSINT8', 'Streamline', 'MFG', 'FSR', 'XeSS', 'SDL3')]
+    [string[]]$Components = @('Shaders', 'D3D12', 'DLSS', 'Streamline', 'MFG', 'FSR', 'XeSS', 'SDL3'),
     [switch]$Help
 )
 
@@ -36,7 +38,25 @@ function New-RuntimeFile {
 
 $dlss = 'https://github.com/NVIDIA/DLSS/raw/9981c6350dc58c0ce21f024fd65e31e851c31689'
 $fsr = 'https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/raw/7539ae8b6568ad29ed78a753404351daf3b5cca7/Kits/FidelityFX'
+$shaderPack = Join-Path $PSScriptRoot 'shader-pack.sha256'
+$shaderFiles = @(if (Test-Path -LiteralPath $shaderPack -PathType Leaf) {
+    foreach ($line in Get-Content -LiteralPath $shaderPack) {
+        $line = $line.Trim()
+        if (-not $line -or $line.StartsWith('#')) { continue }
+        $sha, $name = $line -split '\s+', 2
+        $name = $name.TrimStart('*')
+        if ($sha -notmatch '^[0-9A-Fa-f]{64}$' -or $name -notmatch '^[0-9a-z.]+$') { throw "Bad line in shader-pack.sha256: $line" }
+        New-RuntimeFile $name $sha "shader-replace/$name"
+    }
+})
 $runtimes = @{
+    Shaders = @{
+        Label = 'VODKA replacement shaders (v0.5.5, from VODKA''s release)'
+        Folder = 'shader-replace'
+        Archive = 'https://github.com/skuza-oss/vodka/releases/download/v0.5.5/vodka-win64.zip'
+        ArchiveSha256 = 'A7D809FF99F24631CB1C5FC1FB583A1CD3E889EC0C46D1B867D0F00262E7E1F8'
+        Files = $shaderFiles
+    }
     D3D12 = @{
         Label = 'Microsoft Direct3D 12 Agility SDK 1.620.2'
         Folder = 'D3D12'
@@ -184,6 +204,7 @@ try {
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     foreach ($component in ($Components | Select-Object -Unique)) {
         $runtime = $runtimes[$component]
+        if (-not $runtime.Files) { throw "$($runtime.Label): no file list (shader-pack.sha256 is missing beside this script)." }
         $folder = if ($runtime.Folder) { Join-Path $Destination $runtime.Folder } else { $Destination }
         $missing = @($runtime.Files | Where-Object {
             Get-VerificationError (Join-Path $folder $_.Name) $_.Sha256 $runtime.Signer

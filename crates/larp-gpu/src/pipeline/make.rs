@@ -1460,7 +1460,9 @@ fn start(p: &Arc<Pending>, priority: u8) {
         if new {
             PEAK.fetch_max(WAITING.fetch_add(1, Ordering::Relaxed) + 1, Ordering::Relaxed);
         }
-        AVAILABLE.notify_one();
+        // Every waiter: in play a worker past the in-world caps takes nothing
+        // ([`next`]), and one woken alone would leave the work to sleepers.
+        AVAILABLE.notify_all();
     }
 }
 
@@ -1587,13 +1589,19 @@ impl Drop for Traced<'_> {
     }
 }
 
-/// Whether one of `shaders` is the breakable-glass alpha prepass on an AMD card: `amdxc64`
-/// crashes compiling it on RX 9000 cards (from larpcity/larp).
-fn crashes_amd(shaders: &[Arc<Shader>]) -> bool {
+/// Whether the program `hash` (a [`Shader`]'s, its first 16 hex digits) is the breakable-glass
+/// alpha prepass on an AMD card, left out unless `LARP_AMD_GLASS_PREPASS=1`: `amdxc64` crashes
+/// compiling it on RX 9000 cards (from larpcity/larp). Also what an offline warm leaves out.
+pub(crate) fn left_out_on_amd(hash: &str) -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     larp_shader::emit::host_is_amd()
-        && shaders.iter().any(|s| s.hash == "cad3ecfdcdcf2a7d")
+        && hash.eq_ignore_ascii_case("cad3ecfdcdcf2a7d")
         && *ON.get_or_init(|| std::env::var_os("LARP_AMD_GLASS_PREPASS").is_none_or(|v| v != "1"))
+}
+
+/// Whether one of `shaders` is left out on an AMD card ([`left_out_on_amd`]).
+fn crashes_amd(shaders: &[Arc<Shader>]) -> bool {
+    shaders.iter().any(|s| left_out_on_amd(&s.hash))
 }
 
 /// The most pipeline workers a PC's physical memory lets compile concurrently

@@ -1,40 +1,44 @@
 use std::{env, fs, path::PathBuf};
 
+/// The replacement shaders are not in this repository: the launcher downloads
+/// VODKA v0.5.5's compiled ones from VODKA's own release and checks each file
+/// against scripts/shader-pack.sha256 (`<sha256>  <name>` lines). From that
+/// list: the names PC Setup expects in shader-replace/, and the runtime
+/// package's members.
 fn emit_shipped_shaders() {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
-    let shaders_dir = manifest_dir.join("../../shaders/replace");
-    println!("cargo:rerun-if-changed={}", shaders_dir.display());
-
-    let mut names: Vec<String> = Vec::new();
-    if let Ok(entries) = fs::read_dir(&shaders_dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if !path.is_file() {
-                continue;
-            }
-            let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
-                continue;
-            };
-            let shipped = match ext.to_ascii_lowercase().as_str() {
-                "hlsl" => path.with_extension("dxil"),
-                "views" | "interface" => path,
-                _ => continue,
-            };
-            if let Some(name) = shipped.file_name().and_then(|n| n.to_str()) {
-                names.push(name.to_ascii_lowercase());
-            }
-        }
+    let list = manifest_dir.join("../../scripts/shader-pack.sha256");
+    println!("cargo:rerun-if-changed={}", list.display());
+    let text = fs::read_to_string(&list).unwrap_or_else(|e| panic!("{}: {e}", list.display()));
+    let mut pack: Vec<(String, String)> = Vec::new();
+    for line in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+        let (sha, name) = line.split_once(char::is_whitespace).expect("a <sha256>  <name> line");
+        let (sha, name) = (sha.trim(), name.trim().trim_start_matches('*'));
+        assert!(sha.len() == 64 && sha.bytes().all(|b| b.is_ascii_hexdigit()), "bad SHA-256 for {name}");
+        assert!(
+            !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.'),
+            "bad shader file name {name:?}"
+        );
+        pack.push((sha.to_ascii_lowercase(), name.to_ascii_lowercase()));
     }
-    names.sort();
-    names.dedup();
+    pack.sort_by(|a, b| a.1.cmp(&b.1));
+    pack.dedup_by(|a, b| a.1 == b.1);
+    assert!(!pack.is_empty(), "{} lists no shaders", list.display());
 
     let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
-    let mut code = String::from("pub(crate) const SHIPPED_SHADERS: &[&str] = &[\n");
-    for name in &names {
-        code.push_str(&format!("    {name:?},\n"));
+    let mut names = String::from("pub(crate) const SHIPPED_SHADERS: &[&str] = &[\n");
+    let mut members = String::from("&[\n");
+    for (sha, name) in &pack {
+        names.push_str(&format!("    {name:?},\n"));
+        members.push_str(&format!(
+            "    Member::new({name:?}, {:?}, {sha:?}),\n",
+            format!("shader-replace/{name}")
+        ));
     }
-    code.push_str("];\n");
-    fs::write(out_dir.join("shipped_shaders.rs"), code).unwrap();
+    names.push_str("];\n");
+    members.push_str("]\n");
+    fs::write(out_dir.join("shipped_shaders.rs"), names).unwrap();
+    fs::write(out_dir.join("shader_pack.rs"), members).unwrap();
 }
 
 fn main() {

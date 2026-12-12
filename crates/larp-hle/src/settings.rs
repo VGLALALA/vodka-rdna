@@ -111,6 +111,9 @@ impl Opt {
 struct State {
     path: PathBuf,
     file: file::File,
+    /// The file was read (or there was none): a change may write it. Not
+    /// for one that could not be read, which a rewrite would empty.
+    writable: bool,
     opts: Vec<Opt>,
     menu: menu::Menu,
     /// The title's settings manager as the hooks found it, and whether its
@@ -320,6 +323,7 @@ fn save(path: &Path, text: &str) -> std::io::Result<()> {
 /// if there is none, and says in the log what it changes. Call before the
 /// title runs.
 pub fn load(path: PathBuf) {
+    let mut writable = true;
     let text = match std::fs::read_to_string(&path) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -338,9 +342,10 @@ pub fn load(path: PathBuf) {
         }
         Err(e) => {
             tracing::warn!(
-                "settings: {} not read ({e}), the defaults are used",
+                "settings: {} not read ({e}), the defaults are used and it is not written",
                 path.display()
             );
+            writable = false;
             String::new()
         }
     };
@@ -443,6 +448,7 @@ pub fn load(path: PathBuf) {
     *state() = Some(State {
         path,
         file,
+        writable,
         opts,
         menu: menu::Menu::default(),
         manager: None,
@@ -1185,6 +1191,7 @@ mod tests {
         *state() = Some(State {
             path: path.clone(),
             file: file::File::parse(contents),
+            writable: true,
             opts: vec![Opt { def, wanted: off, running: off, queued: None, title: None, env: None }],
             menu: menu::Menu::default(),
             manager: None,

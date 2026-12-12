@@ -122,8 +122,32 @@ impl Ord for SemVer {
                 (true, true) => Ordering::Equal,
                 (true, false) => Ordering::Greater,
                 (false, true) => Ordering::Less,
-                (false, false) => self.pre.cmp(&other.pre),
+                (false, false) => cmp_pre(&self.pre, &other.pre),
             })
+    }
+}
+
+/// Pre-release parts compared as SemVer does: piece by piece, numbers as
+/// numbers (rdna.10 after rdna.9), a number before a word, fewer pieces first.
+fn cmp_pre(a: &str, b: &str) -> Ordering {
+    let (mut a, mut b) = (a.split('.'), b.split('.'));
+    loop {
+        match (a.next(), b.next()) {
+            (None, None) => return Ordering::Equal,
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (Some(x), Some(y)) => {
+                let order = match (x.parse::<u64>(), y.parse::<u64>()) {
+                    (Ok(m), Ok(n)) => m.cmp(&n),
+                    (Ok(_), Err(_)) => Ordering::Less,
+                    (Err(_), Ok(_)) => Ordering::Greater,
+                    _ => x.cmp(y),
+                };
+                if order != Ordering::Equal {
+                    return order;
+                }
+            }
+        }
     }
 }
 
@@ -456,7 +480,7 @@ fn allowed_release_entry(raw: &str) -> Option<PathBuf> {
     match (first, second) {
         (
             "vodka.exe" | "larp.exe" | "vodka-launcher.exe" | "LICENSE" | "README.md"
-            | "CHANGELOG.md",
+            | "README.zh-CN.md" | "CHANGELOG.md" | "play.ps1",
             None,
         ) => Some(clean),
         ("scripts" | "licenses" | "shader-replace", Some(_)) => Some(clean),
@@ -701,16 +725,20 @@ mod tests {
         assert!(!is_newer("0.2.0", "0.1.9"));
         assert!(!is_newer("0.2.0", "0.2.0-rc.1"));
         assert!(!is_newer("0.2.0", "not-a-version"));
+        assert!(is_newer("0.5.5-rdna.9", "0.5.5-rdna.10"));
+        assert!(is_newer("0.5.5-rdna.2", "v0.5.5-rdna.3"));
+        assert!(!is_newer("0.5.5-rdna.10", "0.5.5-rdna.9"));
+        assert!(!is_newer("0.5.5-rdna.2", "0.5.5-rdna.2"));
     }
 
     #[test]
     fn parses_sha256sums_lines() {
         let hash = "6d8e088e9e26c112fccf49f4655b974637f537947412da59fe8942ec71a720ae";
-        let text = format!("# release sums\n{hash}  vodka-win64.zip\n");
+        let text = format!("# release sums\n{hash}  vodka-rdna-win64.zip\n");
         assert_eq!(parse_checksum(&text, ASSET_NAME).as_deref(), Some(hash));
-        let star = format!("{} *dist/vodka-win64.zip\n", hash.to_uppercase());
+        let star = format!("{} *dist/vodka-rdna-win64.zip\n", hash.to_uppercase());
         assert_eq!(parse_checksum(&star, ASSET_NAME).as_deref(), Some(hash));
-        assert_eq!(parse_checksum("badhash  vodka-win64.zip", ASSET_NAME), None);
+        assert_eq!(parse_checksum("badhash  vodka-rdna-win64.zip", ASSET_NAME), None);
     }
 
     #[test]

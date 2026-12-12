@@ -245,6 +245,13 @@ function compactGpuName(gpu: string | null | undefined): string {
     .trim()
 }
 
+/** What "Install All Missing" fetches (runtimes.rs install(): keep the two in step). DLSS, Streamline,
+ *  MFG-Unlocker and XeSS are optional single installs on vodka-rdna. */
+const CORE_RUNTIME_IDS = new Set(['shaders', 'agility', 'sdl', 'fsr'])
+function coreRuntimes(): Package[] {
+  return packages.filter(p => CORE_RUNTIME_IDS.has(p.id))
+}
+
 function isNvidiaGpu(): boolean {
   // vodka-rdna: a card that could not be read counts as AMD's.
   return Boolean(hardware?.gpu && /nvidia|geforce|rtx|gtx/i.test(hardware.gpu))
@@ -739,7 +746,7 @@ function updateChrome(): void {
 
   const runtimesBadge = el('nav-badge-runtimes')
   if (runtimesBadge) {
-    const missing = packages.filter(p => p.status !== 'Verified').length
+    const missing = coreRuntimes().filter(p => p.status !== 'Verified').length
     if (!runtimesChecked || packages.length === 0 || missing === 0) {
       runtimesBadge.hidden = true
     } else {
@@ -1231,8 +1238,8 @@ function renderFactsBarInner(): string {
   const vram = hardware?.vramBytes != null ? formatBytes(hardware.vramBytes) : ''
   const gpuLine = vram ? `${gpuShort} · ${vram}` : gpuShort
   const gameName = config.paths.gameDir ? baseName(config.paths.gameDir) : 'Not set'
-  const verifiedCount = packages.filter(p => p.status === 'Verified').length
-  const totalCount = packages.length || 9
+  const verifiedCount = coreRuntimes().filter(p => p.status === 'Verified').length
+  const totalCount = coreRuntimes().length || CORE_RUNTIME_IDS.size
   const rtOk = runtimesChecked && verifiedCount === totalCount
   const rtLabel = !runtimesChecked
     ? 'Checking runtimes…'
@@ -2404,7 +2411,7 @@ function renderRuntimeBadgeHtml(status: string): string {
 
 function renderRuntimes(): string {
   const root = larpRootDir()
-  const missingCount = packages.filter(p => p.status === 'Missing').length
+  const missingCount = coreRuntimes().filter(p => p.status === 'Missing').length
   const verifiedCount = packages.filter(p => p.status === 'Verified').length
   const canInstallAll = missingCount > 0 && !!config.paths.larpExe
 

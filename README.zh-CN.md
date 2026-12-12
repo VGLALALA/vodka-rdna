@@ -30,7 +30,7 @@
 
    游戏文件夹就是包含 `game_scarlett_master.exe` 的那个文件夹。路径会被记住，以后只需运行 `.\play.ps1`。
 4. **第一次启动**
-   - 脚本会从微软和 AMD 官方下载 Direct3D 12 运行时和 AMD FidelityFX（用的是 VODKA 的 `get-runtimes.ps1`，每个文件都会核对固定的 SHA-256）。
+   - 脚本会从 [VODKA 自己的 v0.5.5 发布](https://github.com/skuza-oss/vodka/releases/tag/v0.5.5) 下载 VODKA 的替换着色器，并从微软和 AMD 官方下载 Direct3D 12 运行时和 AMD FidelityFX（`get-runtimes.ps1`，每个文件都会核对固定的 SHA-256；启动器的“运行库”页面也一样）。本仓库和它的发布包里不含任何着色器。
    - 然后游戏窗口打开，在开始界面编译着色器和管线。在 Ryzen 7 9800X3D 上大约 10 分钟，最长可能 25 分钟。在开始界面按 A（或回车）；编译完成后游戏会继续。
    - 如果第一次启动时游戏自己关闭了，再运行一次 `play.ps1`。已经编译好的内容会保留，之后启动不到一分钟。
 
@@ -42,9 +42,9 @@
 | `-Resolution 2560x1440` | 输出分辨率。默认用游戏自己的（Series X 为 4K）。 |
 | `-FrameRate 60` | 帧率上限。默认 60。 |
 
-超分辨率、帧生成等设置在游戏内 **F10** 菜单和 `settings.ini` 里。AMD 显卡请用 FSR；DLSS 相关选项需要 NVIDIA 显卡。存档和设置在 `%LOCALAPPDATA%\larp\data`，缓存在 `%LOCALAPPDATA%\larp\cache`。
+超分辨率、帧生成等设置在游戏内 **F10** 菜单和 `settings.ini` 里。AMD 显卡请用 FSR；DLSS 相关选项需要 NVIDIA 显卡。启动器和 `play.ps1` 共用同一个位置：存档和设置在 `%APPDATA%\app.vglalala.vodka-rdna\data`（如果游戏 exe 旁边有 `data` 文件夹，则用那个），缓存在 `%APPDATA%\app.vglalala.vodka-rdna\cache`。
 
-**遇到问题**：请到 [Issues](https://github.com/VGLALALA/vodka-rdna/issues) 反馈，附上显卡型号、驱动版本和 `%LOCALAPPDATA%\larp\data\<title>\crashes.log`。
+**遇到问题**：请到 [Issues](https://github.com/VGLALALA/vodka-rdna/issues) 反馈，附上显卡型号、驱动版本和该 `data` 文件夹里游戏目录下的 `crashes.log`。
 
 ## 社区
 

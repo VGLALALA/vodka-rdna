@@ -305,15 +305,22 @@ fn submit_cut(this: This, lists: &[This]) {
                 held.push_back(Held::Run(taken, order, [0; 2]));
             }
         }
-        let mut waiting = lock(&WAITING);
-        if !waiting.contains(&(this as usize)) {
-            waiting.push(this as usize);
-            WAITING_LEN.store(waiting.len(), Ordering::Release);
-        }
+        mark_waiting(this);
     }
     // What ran may be what another queue waits for, and what was just
     // given to the queue may be free to run already.
     release_held(false, Releaser::Queue);
+}
+
+/// Puts the queue on [`WAITING`] if it is not there, and [`WAITING_LEN`]
+/// to the new length under the same lock: [`release_held`] does nothing
+/// while that is 0.
+fn mark_waiting(this: This) {
+    let mut waiting = lock(&WAITING);
+    if !waiting.contains(&(this as usize)) {
+        waiting.push(this as usize);
+        WAITING_LEN.store(waiting.len(), Ordering::Release);
+    }
 }
 
 /// Adds `what()` to what the queue holds, if it holds anything (it waits
@@ -870,12 +877,7 @@ extern "system" fn wait(this: This, fence: This, value: u64) -> HRESULT {
             }
         }
         if behind {
-            {
-                let mut waiting = lock(&WAITING);
-                if !waiting.contains(&(this as usize)) {
-                    waiting.push(this as usize);
-                }
-            }
+            mark_waiting(this);
             // The fence may have got there meanwhile.
             release_held(false, Releaser::Queue);
         }

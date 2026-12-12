@@ -476,10 +476,8 @@ pub fn resolve_shader_replace_dir(config: &Config, root: &Path) -> Option<PathBu
     if !config.paths.shader_replace.as_os_str().is_empty() {
         return config.paths.shader_replace.is_dir().then(|| config.paths.shader_replace.clone());
     }
-    let source_shaders = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shaders/replace");
-    [root.join("shader-replace"), source_shaders]
-        .into_iter()
-        .find(|p| p.is_dir())
+    let dir = root.join("shader-replace");
+    dir.is_dir().then_some(dir)
 }
 
 /// Audits `dir` for foreign shader-pack files (e.g. Victory/ReVictory or LarpCity packs
@@ -528,7 +526,7 @@ fn check_shader_replace(config: &Config, root: &Path) -> Check {
             "shaders",
             title,
             Status::Bad,
-            "Missing shader-replace folder next to vodka.exe. Extract the full vodka-win64.zip archive (including shader-replace) into one folder.",
+            "VODKA's replacement shaders are not installed. Install them on the Runtimes page (they download from VODKA's own release).",
         );
     };
     let audit = audit_shader_replace(&dir);
@@ -560,7 +558,7 @@ fn check_shader_replace(config: &Config, root: &Path) -> Check {
             "shaders",
             title,
             Status::Bad,
-            "The shader-replace folder has no VODKA shader files. Re-extract shader-replace from vodka-win64.zip.",
+            "The shader-replace folder has no VODKA shader files. Install VODKA's replacement shaders on the Runtimes page.",
         );
     }
     Check::new(

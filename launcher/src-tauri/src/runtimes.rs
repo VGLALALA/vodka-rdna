@@ -53,6 +53,17 @@ struct Package {
 
 const PACKAGES: &[Package] = &[
     Package {
+        id: "shaders",
+        title: "VODKA replacement shaders (v0.5.5)",
+        detail: "VODKA's fixed shaders for the game, taken from VODKA's own v0.5.5 release on GitHub (skuza-oss/vodka).",
+        folder: "shader-replace",
+        source: Source::Archive {
+            url: "https://github.com/skuza-oss/vodka/releases/download/v0.5.5/vodka-win64.zip",
+            pin: Some("a7d809ff99f24631cb1c5fc1fb583a1cd3e889ec0c46d1b867d0f00262e7e1f8"),
+        },
+        members: include!(concat!(env!("OUT_DIR"), "/shader_pack.rs")),
+    },
+    Package {
         id: "agility",
         title: "Direct3D 12 Agility SDK 1.620.2",
         detail: "Microsoft’s Direct3D 12 runtime.",
@@ -524,7 +535,25 @@ fn install_one(
     current: &Status,
 ) -> Result<()> {
     let dir = root.join(package.folder);
+    let made = !dir.exists();
     fs::create_dir_all(&dir)?;
+    let result = install_into(app, client, package, current, &dir);
+    // A failed first install leaves no empty folder behind: an empty
+    // shader-replace would let Play start without VODKA's shaders.
+    if result.is_err() && made {
+        let _ = fs::remove_dir(&dir); // only an empty folder is removed
+    }
+    result
+}
+
+fn install_into(
+    app: &AppHandle,
+    client: &Client,
+    package: &Package,
+    current: &Status,
+    dir: &Path,
+) -> Result<()> {
+    let dir = dir.to_path_buf();
     let staged = match package.source {
         Source::Archive { url, pin } => {
             let file = download(
@@ -576,9 +605,9 @@ pub fn install(app: &AppHandle, root: &Path, id: Option<&str>) -> Result<()> {
         return Ok(());
     }
     let mut errors = Vec::new();
-    // vodka-rdna: "install all" takes what an AMD card uses. NVIDIA's DLSS,
+    // vodka-rdna: "install all" takes VODKA's shaders and what an AMD card uses. NVIDIA's DLSS,
     // Streamline and MFG-Unlocker, and Intel's XeSS, stay single installs.
-    for package in PACKAGES.iter().filter(|p| matches!(p.id, "agility" | "sdl" | "fsr")) {
+    for package in PACKAGES.iter().filter(|p| matches!(p.id, "shaders" | "agility" | "sdl" | "fsr")) {
         let current = status(root, package);
         if current.status == State::Missing
             && let Err(error) = install_one(app, &client, root, package, &current)

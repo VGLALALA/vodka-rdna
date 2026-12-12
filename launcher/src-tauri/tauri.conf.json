@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "VODKA",
-  "version": "0.5.5",
-  "identifier": "app.skuza.vodka",
+  "version": "0.5.5-rdna.2",
+  "identifier": "app.vglalala.vodka-rdna",
   "build": {
     "beforeDevCommand": "pnpm dev",
     "devUrl": "http://127.0.0.1:1420",

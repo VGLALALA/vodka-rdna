@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.5.5-rdna.2 — vodka-rdna: first release (AMD Radeon)
+
+Based on VODKA 0.5.5. Everything below is vodka-rdna's own; VODKA's notes follow.
+
+### AMD
+- The shader-compile crash on AMD (`amdxc64.dll`) is fixed: a size query gets a handle of its own only for a buffer, as larp has it.
+- larp's AMD workarounds are on for an AMD card: BVH fences, coherent views, no live quads, plain integer forms, a 32-lane retry, at most 8 pipeline workers, the breakable-glass prepass left out.
+- `prepare-shaders` now leaves out that glass prepass and keeps to 8 workers on AMD too.
+
+### Launcher
+- Updates come from vodka-rdna's releases; pre-release numbers compare as numbers (rdna.10 after rdna.9).
+- Its own settings folder (`%APPDATA%\app.vglalala.vodka-rdna`), so it never picks up VODKA's `vodka.exe`.
+- AMD first: "Install all" fetches VODKA's shaders, D3D12, FSR and SDL3; the recommended preset is FSR Quality with frame generation off; no Fluxer or Ko-fi links.
+- The replacement shaders are not in this repository or its release: the launcher and `play.ps1` download VODKA v0.5.5's from VODKA's own release and check every file (`scripts/shader-pack.sha256`).
+- `play.ps1` uses the launcher's save and cache folders and no longer leaves its settings in the PowerShell window.
+
+### Fixes
+- A queue waiting on a fence could hold its work forever (`WAITING_LEN` was not updated).
+- A fence signal waiting behind in-flight work kept a pointer to the fence without a reference: a crash if the game released it first.
+- Host command lists reused from the pool now match their queue's type (compute lists on the async compute queue).
+- A pipeline asked for during play could wait for a worker that was never woken.
+- A dynamic view run across the search start is found.
+- XeSS frame generation chosen without Intel's runtime no longer runs FSR frame generation in its place.
+- Save migration leaves a folder alone unless every file in it is an old container's.
+- A `settings.ini` that could not be read is no longer overwritten by one F10 change.
+- `LARP_TEST_NO_SITES` is part of the shader cache key (the cache is rebuilt once).
+
 ## 0.5.5 — Warm Pipeline Manifest, Red Smoke Compiler Fix, Ray Reconstruction Moiré Fix, 16:10, Languages & Launcher Polish
 
 > **First launch after upgrading (~5–7 min one-time, >92% cache preserved):** Fixing the `narrow_guarded_selects` shader compiler bug triggers a one-time CPU DXIL re-translation and recompiles only the ~5% of pipelines (`~5,520` of `107,356`) whose DXIL actually changed — **over 92% of your existing D3D12 pipeline blobs remain cached on disk**. Every launch after that uses the new **Warm Pipeline Manifest** (`warm-manifest-v1.bin`) and completes startup in **~10 seconds**.

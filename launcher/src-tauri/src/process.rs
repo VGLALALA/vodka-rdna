@@ -314,23 +314,20 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
     child
         .env("LARP_GAME_DIR", &paths.game_dir)
         .env("LARP_CACHE_DIR", &paths.cache_dir);
-    let source_shaders = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shaders/replace");
     let shader_replace = if !paths.shader_replace.as_os_str().is_empty() {
         if !paths.shader_replace.is_dir() {
             anyhow::bail!(
-                "The configured shader-replace folder does not exist: {}. Extract the full vodka-win64.zip archive or fix Shader Replacements in Settings -> Advanced.",
+                "The configured shader-replace folder does not exist: {}. Install the replacement shaders on the Runtimes page or fix Shader Replacements in Settings -> Advanced.",
                 paths.shader_replace.display()
             );
         }
         Some(paths.shader_replace.clone())
     } else {
-        [root.join("shader-replace"), source_shaders]
-            .into_iter()
-            .find(|path| path.is_dir())
+        Some(root.join("shader-replace")).filter(|path| path.is_dir())
     };
     let Some(dir) = shader_replace else {
         anyhow::bail!(
-            "Missing 'shader-replace' folder next to vodka.exe ({}). Extract the full vodka-win64.zip archive (including the shader-replace folder) into one folder, not just the .exe files.",
+            "Missing 'shader-replace' folder next to vodka.exe ({}). Install VODKA's replacement shaders on the Runtimes page (Install All does it).",
             root.join("shader-replace").display()
         );
     };
@@ -1101,12 +1098,15 @@ mod tests {
             ..Default::default()
         };
 
+        fs::create_dir_all(root.join("shader-replace")).unwrap();
+
         let child = prepare_command(&config, &root, Kind::Play).unwrap();
         assert!(child.get_envs().all(|(key, value)| {
             !key.to_string_lossy().starts_with("LARP_DLSS_INT8") || value.is_none()
         }));
 
         config.launch.dlss_int8 = "m-int8".into();
+        fs::create_dir_all(root.join("shader-replace")).unwrap();
         let child = prepare_command(&config, &root, Kind::Play).unwrap();
         let env: std::collections::HashMap<_, _> = child.get_envs().collect();
         assert_eq!(
@@ -1147,7 +1147,9 @@ mod tests {
         fs::write(&mfg, b"dll").unwrap();
 
         let mut launch = config::LaunchOptions::default();
-        assert!(launch.use_mfg_unlocker);
+        // Off by default on vodka-rdna (AMD); the rest of the test turns it on.
+        assert!(!launch.use_mfg_unlocker);
+        launch.use_mfg_unlocker = true;
         assert_eq!(
             resolve_mfg_unlocker(&root, &game, &launch, false).unwrap(),
             None
@@ -1236,6 +1238,7 @@ mod tests {
         launch.mip_bias = Some(-0.5);
         launch.kept_mips_mb = Some(1024);
         launch.dstorage_cache_gb = Some(4);
+        fs::create_dir_all(root.join("shader-replace")).unwrap();
         let child = prepare_command(&config, &root, Kind::Play).unwrap();
         let set: Vec<String> = child
             .get_envs()

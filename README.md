@@ -30,7 +30,8 @@
 
    The game folder is the one that holds `game_scarlett_master.exe`. It is remembered, so later starts need only `.\play.ps1`.
 4. **The first start**
-   - It downloads Microsoft's Direct3D 12 runtime and AMD FidelityFX from their publishers (VODKA's `get-runtimes.ps1`, which checks each file against a pinned SHA-256).
+   - It downloads VODKA's replacement shaders from [VODKA's own v0.5.5 release](https://github.com/skuza-oss/vodka/releases/tag/v0.5.5), and Microsoft's Direct3D 12 runtime and AMD FidelityFX from their publishers (`get-runtimes.ps1`, which checks each file against a pinned SHA-256; the launcher does the same on its Runtimes page). This repository and its releases hold no shaders.
+   - The release's `play.ps1` and the launcher keep the shaders in `shader-replace` beside `vodka.exe`.
    - Then the game window opens and compiles shaders and pipelines at the start screen. That took about 10 minutes on a Ryzen 7 9800X3D; expect up to 25. Press A (or Enter) at the start screen; the game goes on when the compiling is done.
    - If the game closes during this first start, run `play.ps1` again. What was compiled is kept, and later starts take under a minute.
 
@@ -42,9 +43,9 @@
 | `-Resolution 2560x1440` | The output size. Default: the game's own (4K on Series X). |
 | `-FrameRate 60` | The frame rate cap. Default 60. |
 
-Upscaling, frame generation and the other settings are in the in-game **F10** menu and in `settings.ini` (see the guide below). On AMD use FSR; the DLSS options need an NVIDIA card. Saves and settings are in `%LOCALAPPDATA%\larp\data`, caches in `%LOCALAPPDATA%\larp\cache`.
+Upscaling, frame generation and the other settings are in the in-game **F10** menu and in `settings.ini` (see the guide below). On AMD use FSR; the DLSS options need an NVIDIA card. The launcher and `play.ps1` share one place for saves and settings, `%APPDATA%\app.vglalala.vodka-rdna\data` (or a `data` folder beside the game's exe, if there is one), and for caches, `%APPDATA%\app.vglalala.vodka-rdna\cache`.
 
-**If something goes wrong**, open an [issue](https://github.com/VGLALALA/vodka-rdna/issues) with your card, driver version and `%LOCALAPPDATA%\larp\data\<title>\crashes.log`.
+**If something goes wrong**, open an [issue](https://github.com/VGLALALA/vodka-rdna/issues) with your card, driver version and `crashes.log` from the title's folder in that `data` folder.
 
 ## Community
 
@@ -100,10 +101,10 @@ Keep `vodka-launcher.exe` beside `vodka.exe` and open it. Point it to your game 
 
 ### Command line
 
-Open PowerShell in the extracted folder. This example downloads the Direct3D runtime, DLSS, Streamline, MFG-Unlocker (for RTX 20/30/40 DLSS Frame Generation), FidelityFX, and SDL3. Use `-Components D3D12` for the Direct3D runtime alone. The downloader verifies pinned SHA-256 digests and saves upstream license terms beside them.
+Open PowerShell in the extracted folder. This example downloads VODKA's replacement shaders (into `shader-replace`; `vodka.exe` needs them), the Direct3D runtime, DLSS, Streamline, MFG-Unlocker (for RTX 20/30/40 DLSS Frame Generation), FidelityFX, and SDL3. Use `-Components D3D12` for the Direct3D runtime alone. The downloader verifies pinned SHA-256 digests and saves upstream license terms beside them.
 
 ```powershell
-.\scripts\get-runtimes.ps1 -Components D3D12,DLSS,Streamline,MFG,FSR,SDL3
+.\scripts\get-runtimes.ps1 -Components Shaders,D3D12,DLSS,Streamline,MFG,FSR,SDL3
 $env:LARP_DLSS_PATH = Join-Path $PWD.Path 'dlss'
 $env:LARP_STREAMLINE_DIR = Join-Path $PWD.Path 'streamline'
 $env:LARP_MFG_UNLOCKER = Join-Path $PWD.Path 'mfg\MFGUnlocker.dll'
@@ -227,7 +228,7 @@ Install Rust via rustup, Visual Studio Build Tools with the C++ x64 workload and
 .\scripts\build-release.ps1
 ```
 
-The script builds `vodka.exe` with `-C target-cpu=x86-64-v3`, compiles the replacement shaders through Cargo, and writes `dist\vodka-win64`, its ZIP, and `dist\SHA256SUMS.txt`. Use `-TargetDir` to choose the Cargo output location or `-SkipBuild` to repackage an existing compatible release build. To run a source build, extract the resulting ZIP outside the checkout and follow the quick start.
+The script builds `vodka.exe` with `-C target-cpu=x86-64-v3`, and writes `dist\vodka-rdna-win64`, its ZIP, and `dist\SHA256SUMS.txt`. The replacement shaders are not part of it: `scripts\shader-pack.sha256` lists VODKA v0.5.5's, which the launcher and `play.ps1` download. Use `-TargetDir` to choose the Cargo output location or `-SkipBuild` to repackage an existing compatible release build. To run a source build, extract the resulting ZIP outside the checkout and follow the quick start.
 
 For a launcher build, install Node.js, pnpm, and WebView2. In `launcher\`, run `pnpm install` and `pnpm tauri build`. The packager bundles the launcher as `vodka-launcher.exe` when available.
 

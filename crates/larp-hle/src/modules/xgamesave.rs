@@ -311,20 +311,27 @@ fn containers(root: &Path) -> Vec<(String, PathBuf)> {
 }
 
 /// Moves a container of the old layout (blob files named by encoded name,
-/// a `.display` file) into a committed version, then removes it.
+/// a `.display` file) into a committed version, then removes it. All or
+/// nothing: a folder holding anything else is not one and is left alone,
+/// and one with a blob that cannot be read now is tried at the next open.
 fn migrate(root: &Path, name: &str, old: &Path) -> Option<PathBuf> {
+    let mut blobs: Vec<(String, Vec<u8>)> = Vec::new();
+    for e in std::fs::read_dir(old).ok()? {
+        let e = e.ok()?;
+        let file = e.file_name();
+        let file = file.to_str()?;
+        if file == ".display" {
+            continue;
+        }
+        if !e.file_type().ok()?.is_file() {
+            return None;
+        }
+        blobs.push((decode(file)?, std::fs::read(e.path()).ok()?));
+    }
     let dir = container_dir(root, name);
     let done = current_named(&dir, name).ok()?.is_some(); // a crash after the commit
     if !done {
         let display = std::fs::read_to_string(old.join(".display")).unwrap_or_default();
-        let mut blobs: Vec<(String, Vec<u8>)> = std::fs::read_dir(old)
-            .ok()?
-            .flatten()
-            .filter_map(|e| {
-                let blob = decode(e.file_name().to_str()?)?;
-                Some((blob, std::fs::read(e.path()).ok()?))
-            })
-            .collect();
         blobs.sort();
         let sources: Vec<_> = blobs
             .iter()

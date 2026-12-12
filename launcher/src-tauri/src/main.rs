@@ -335,7 +335,7 @@ fn main() {
             let base = if let Some(dir) = portable {
                 dir
             } else if user_data.is_dir() {
-                user_data.join("larp-launcher")
+                user_data.join("vodka-rdna-launcher")
             } else {
                 app.path().app_config_dir()?
             };

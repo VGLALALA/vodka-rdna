@@ -1084,6 +1084,13 @@ pub fn compile_slots(max: usize) -> usize {
     make::effective_compile_slots(max, crate::host::available_commit_headroom())
 }
 
+/// Whether the program `hash` (16 hex digits) is one a run leaves out on this
+/// host because the driver's compiler crashes on it (`make::left_out_on_amd`):
+/// an offline warm of the cache leaves it out too.
+pub fn left_out_on_amd(hash: &str) -> bool {
+    make::left_out_on_amd(hash)
+}
+
 /// Before the host device is made (`blobs::prepare_host`).
 pub(crate) fn prepare_host() {
     blobs::prepare_host();
