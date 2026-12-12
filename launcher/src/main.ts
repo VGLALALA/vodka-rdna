@@ -1562,7 +1562,7 @@ function renderUpscalingCallout(): string {
         <div class="callout-body">
           <span class="callout-icon">${icons.info}</span>
           <p class="callout-text">
-            <strong>Recommended for AMD:</strong> <strong>FSR Quality</strong> with frame generation off. FSR 2× frame generation can be turned on afterwards; on some cards it costs more than it gives.
+            <strong>Recommended for AMD:</strong> <strong>FSR Quality</strong>, a <strong>60 fps</strong> cap (the game's own is 30), frame generation off. FSR 2× frame generation can be turned on afterwards; on some cards it costs more than it gives.
           </p>
         </div>
         <div class="callout-actions">
@@ -3229,11 +3229,13 @@ function applyBestPreset(): void {
     pendingSettingWrites.upscaler_mode = 'quality'
     pendingSettingWrites.frame_generation = 'off'
     pendingSettingWrites.frame_generator = 'fsr'
+    pendingSettingWrites.frame_rate = '60'
     values.upscaler = 'fsr'
     values.upscaler_mode = 'quality'
     values.frame_generation = 'off'
     values.frame_generator = 'fsr'
-    void flushSettingWrites('FSR Quality, frame generation off')
+    values.frame_rate = '60'
+    void flushSettingWrites('FSR Quality, 60 fps cap, frame generation off')
   }
   refreshSettingsViewPreservingFocus()
 }
