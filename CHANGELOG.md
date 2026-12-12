@@ -1,8 +1,8 @@
 # Changelog
 
-## 0.5.5-rdna.2 — vodka-rdna: first release (AMD Radeon)
+## 1.0.0 — vodka-rdna: first release (AMD Radeon)
 
-Based on VODKA 0.5.5. Everything below is vodka-rdna's own; VODKA's notes follow.
+Based on VODKA 0.5.5 (published first as 0.5.5-rdna.2). Everything below is vodka-rdna's own; VODKA's notes follow.
 
 ### AMD
 - The shader-compile crash on AMD (`amdxc64.dll`) is fixed: a size query gets a handle of its own only for a buffer, as larp has it.

@@ -729,6 +729,9 @@ mod tests {
         assert!(is_newer("0.5.5-rdna.2", "v0.5.5-rdna.3"));
         assert!(!is_newer("0.5.5-rdna.10", "0.5.5-rdna.9"));
         assert!(!is_newer("0.5.5-rdna.2", "0.5.5-rdna.2"));
+        assert!(is_newer("0.5.5", "v1.0.0"));
+        assert!(is_newer("0.5.5-rdna.2", "v1.0.0"));
+        assert!(!is_newer("1.0.0", "v1.0.0"));
     }
 
     #[test]
