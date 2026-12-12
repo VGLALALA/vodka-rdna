@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.0 — VODKA 0.6.1 base, frame generation and AMD hardening
+
+- **Based on VODKA 0.6.1** (nightclub lighting, fewer texture streaming stalls when aiming, and the rest of 0.5.6–0.6.1). Replacement shaders now come from VODKA's v0.6.1 release.
+- **Frame generation**: the picture is drawn into the back buffer's real size (fixes it showing in a corner when the output is smaller than the monitor); old pictures are dropped on a size or mode change; a hitch guard and a reset on camera cuts; three swap-chain buffers by default (`LARP_SWAP_BUFFERS`). Ported from iceboerg00/larp-amd, port-gellhorn and larp-nomesh-patch.
+- **AMD hardening**: tile mappings wait for copies in flight (`LARP_TILES_AFTER_COPIES`), a crash inside the AMD shader compiler skips that pipeline instead of closing the game (`LARP_COMPILER_GUARD`), ray tracing held for the first frames on AMD (`LARP_RT_HOLD_FRAMES`) — from larp-amd and port-gellhorn.
+- **Ray queries read committed hit data only after a committed triangle hit** (DXR spec; #13 by slashkeyvalue). Opt-in: restart-only upscaler changes (`LARP_DEFER_UPSCALER_RESET`, #10), HUD kept apart from FSR FG at 4K (`LARP_4K_UI_PLANE`, #12) by lalatarkas.
+- Launcher: clearer crash hints for AMD (the `0x887E0003` / "D3D12 XDXR Error" case says to reinstall the Direct3D 12 runtime); NVIDIA-only Frame Warp hidden from the Picture page.
+- Prepare Shaders can store the game's own shaders for a shipped pipeline list (`pipelines-list/`); no list is shipped yet.
+
 ## 1.1.1 — the AMD GPU crash fix, sharper textures, ultrawide
 
 - **GPU crash fixed** (`0x887A0006` "GPU will not respond", seconds after the world loads and every few minutes in play): ray-tracing passes are skipped until the structures they read are built (ported from SousaTrashBin/larp 747eec1). A cold start that crashed 11 of 11 times now runs (3 of 3). `LARP_DROP_UNBUILT_RT=0` restores the old behaviour.
