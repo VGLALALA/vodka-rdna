@@ -4,7 +4,7 @@
 //! commit 2368fc4), vendored as a library instead of a drop-in `dxgi.dll`:
 //! `options`, `patches`, `tiles` and `window` are its code, unchanged apart
 //! from where `uw-options.ini` lives ([`sys::dll_dir`] now returns the folder
-//! given to [`start`]) and the patcher skipping `vodka.exe`'s own image, and [`start_at`] taking VODKA's Resolution option. Its `dxgi.dll` proxy, Wine check and test pad are left
+//! given to [`start`]) and the patcher skipping `vodka.exe`'s own image, and [`start_hosted`] taking VODKA's Ultrawide toggle and Resolution option. Its `dxgi.dll` proxy, Wine check and test pad are left
 //! out. Thanks to outcome for the mod.
 //!
 //! [`start`] reads (or creates) `uw-options.ini` in the given folder and
@@ -31,6 +31,9 @@ pub struct Started {
     pub res: Option<(u32, u32)>,
     /// True when any memory patch was asked for (and the patcher thread started).
     pub patching: bool,
+    /// VODKA: the size the UI is laid out at for `res` (with the ini's hud_scale), which the Series S UI plane's
+    /// target is sized to (see [`ui_size`]).
+    pub ui: Option<(u32, u32)>,
     /// The options file.
     pub ini: PathBuf,
 }
@@ -40,16 +43,25 @@ pub struct Started {
 /// title's folder, for the version check (its `MicrosoftGame.Config`).
 /// Call once, before the title is mapped.
 pub fn start(dir: PathBuf, game_dir: Option<PathBuf>) -> Started {
-    start_at(dir, game_dir, None)
+    start_with(dir, game_dir, None)
 }
 
-/// [`start`], or with `hosted` (VODKA's change to the vendored code): only
-/// the resolution, aspect and UI patches at that size, for VODKA's own
-/// Resolution option asking for a size the title does not list (16:10).
-/// `uw-options.ini` is then neither read nor made, and the back-buffer
-/// block, the render-target heaps and the page pool are left to VODKA
-/// ([`options::Options::hosted`]).
-pub fn start_at(dir: PathBuf, game_dir: Option<PathBuf>, hosted: Option<(u32, u32)>) -> Started {
+/// [`start`], hosted by VODKA (its change to the vendored code): the
+/// back-buffer block, the render-target heaps and the page pool are left to
+/// VODKA, which sizes them from the output at sites it checks against the
+/// stock bytes ([`options::Options::hosted`]); patched here first, those
+/// checks failed and the title broke on a block sized for another output.
+/// `ini` (VODKA's Ultrawide toggle): `uw-options.ini` is read (or made) for
+/// the rest (fov, hud_scale, auto_res, ...); else only the resolution,
+/// aspect and UI patches are made. `res` (VODKA's Resolution option asking
+/// for a size the title does not list): that size, in place of the ini's
+/// res_x/res_y and auto_res.
+pub fn start_hosted(dir: PathBuf, game_dir: Option<PathBuf>, ini: bool, res: Option<(u32, u32)>) -> Started {
+    start_with(dir, game_dir, Some((ini, res)))
+}
+
+/// [`start`] (`hosted` `None`) or [`start_hosted`] (`Some((ini, res))`).
+fn start_with(dir: PathBuf, game_dir: Option<PathBuf>, hosted: Option<(bool, Option<(u32, u32)>)>) -> Started {
     let _ = std::fs::create_dir_all(&dir);
     let _ = sys::DIR.set(dir.clone());
     if let Some(game) = game_dir
@@ -59,7 +71,7 @@ pub fn start_at(dir: PathBuf, game_dir: Option<PathBuf>, hosted: Option<(u32, u3
     }
     patches::restore_exe();
     let o = match hosted {
-        Some(res) => options::Options { res: Some(res), hosted: true, ..Default::default() },
+        Some((ini, res)) => options::hosted(ini.then(|| options::options_with(res.is_none())), res),
         None => options::options(),
     };
     if o.disable_upscaling != options::DisableUpscaling::Off {
@@ -80,10 +92,10 @@ pub fn start_at(dir: PathBuf, game_dir: Option<PathBuf>, hosted: Option<(u32, u3
             .spawn(move || window::borderless_watcher(mode, res))
             .ok();
     }
-    Started { res: o.res, patching, ini: dir.join("uw-options.ini") }
+    Started { res: o.res, patching, ui: patches::ui_size(&o), ini: dir.join("uw-options.ini") }
 }
 
-/// VODKA: whether the patches [`start_at`] asked for are in the game, for
+/// VODKA: whether the patches [`start_hosted`] asked for are in the game, for
 /// sizing memory from them: true once every patch of its list is written
 /// (waiting while they are being written); otherwise false, and the
 /// patcher then writes none for the rest of the run (no late patch to a
@@ -96,7 +108,7 @@ pub fn settle() -> bool {
 /// The size the UI is laid out at for a `res` output with the default
 /// `hud_scale` (4K proportions: at least 3840x2160 in both directions, so
 /// 3840x2400 at 16:10), which the Series S UI plane's target is sized to:
-/// VODKA's back-buffer budget for a [`start_at`] `hosted` run makes room for it.
+/// VODKA's back-buffer budget for a [`start_hosted`] run makes room for it.
 pub fn ui_size(res: (u32, u32)) -> (u32, u32) {
     let o = options::Options {
         res: Some(res),

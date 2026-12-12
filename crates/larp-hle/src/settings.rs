@@ -163,8 +163,37 @@ fn parse_scale_env(text: &str, min: f64, max: f64) -> Option<f64> {
     (v.is_finite() && (min..=max).contains(&v)).then_some(v)
 }
 
+/// The output size `larp-ultrawide` patches the title to with the
+/// Ultrawide toggle ([`fix_output`]), in place of the Resolution option's.
+static FIXED_OUTPUT: std::sync::OnceLock<(u32, u32)> = std::sync::OnceLock::new();
+
+/// Fixes this run's output size at `width` x `height`, whatever the
+/// Resolution option (`LARP_RESOLUTION`) says: `apps/larp` mods, with the
+/// Ultrawide toggle, for the size `larp-ultrawide` patches the title's
+/// output to (its auto_res or res_x/res_y), so [`output_size`] and the
+/// title's settings block ([`applying`]) carry the size the title draws at
+/// and the back-buffer budget is sized for it (`apps/larp` hooks'
+/// `backbuffer_budget`). Call before [`load`].
+pub fn fix_output(width: u32, height: u32) {
+    let _ = FIXED_OUTPUT.set((width, height));
+}
+
+/// What fixes an option's value: the Ultrawide toggle's size for the
+/// output size ([`fix_output`]), else its variable.
+fn fixed_by(s: &Setting) -> &'static str {
+    match s.target {
+        Target::OutputSize { .. } if FIXED_OUTPUT.get().is_some() => "the Ultrawide toggle's size",
+        _ => s.env.unwrap_or_default(),
+    }
+}
+
 /// The environment's value for `s`, if a variable fixes it.
 fn env(s: &Setting) -> Option<(String, f64)> {
+    if let Target::OutputSize { .. } = s.target
+        && let Some(&(w, h)) = FIXED_OUTPUT.get()
+    {
+        return Some((format!("{w}x{h}"), size(w, h)));
+    }
     let var = s.env?;
     let text = std::env::var(var).ok()?;
     let value = match s.target {
@@ -418,7 +447,7 @@ pub fn load(path: PathBuf) {
         .filter_map(|o| {
             o.env
                 .as_ref()
-                .map(|(t, _)| format!("{}={t} ({})", o.def.key, o.def.env.unwrap_or_default()))
+                .map(|(t, _)| format!("{}={t} ({})", o.def.key, fixed_by(o.def)))
         })
         .collect();
     println!(
@@ -442,7 +471,7 @@ pub fn load(path: PathBuf) {
     );
     for o in opts.iter().filter(|o| matches!(o.def.target, Target::OutputSize { .. })) {
         let given = match &o.env {
-            Some((_, v)) => format!("{} from {}", o.number(*v), o.def.env.unwrap_or_default()),
+            Some((_, v)) => format!("{} from {}", o.number(*v), fixed_by(o.def)),
             None => "the title's own, its saved setting".to_owned(),
         };
         println!("resolution     the title's output size this run: {given}");
