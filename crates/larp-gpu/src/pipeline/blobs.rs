@@ -620,6 +620,124 @@ pub(crate) static PASSED_OVER: AtomicU64 = AtomicU64::new(0);
 /// pipeline of the same name meanwhile is given this one.
 static QUEUED: Mutex<Option<HashMap<String, Arc<[u8]>>>> = Mutex::new(None);
 
+/// What the SEH guard ([`guarded`]) caught: the exception's code, where it
+/// was raised and, for an access violation, its kind (0 read, 1 write, 8
+/// execute) and address. Filled by `d3d12ma/seh_guard.c`.
+#[repr(C)]
+#[derive(Default)]
+struct SehFault {
+    code: u32,
+    access_kind: u32,
+    address: u64,
+    access_address: u64,
+}
+
+unsafe extern "C" {
+    fn larp_seh_call(
+        f: unsafe extern "C" fn(*mut std::ffi::c_void),
+        ctx: *mut std::ffi::c_void,
+        fault: *mut SehFault,
+    ) -> i32;
+}
+
+/// Whether the host's `Create*PipelineState` runs inside an SEH guard
+/// (`LARP_COMPILER_GUARD`: `1`/`on` on, `0`/`off` off; else on with an AMD
+/// host): a fault in the driver's shader compiler (amdxc64) then skips that
+/// pipeline instead of ending the game. From larp-amd fdfe2bd.
+fn compiler_guard() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = match std::env::var("LARP_COMPILER_GUARD").ok().as_deref().map(str::trim) {
+            Some(v) if ["1", "on", "true"].iter().any(|s| v.eq_ignore_ascii_case(s)) => true,
+            Some(v) if ["0", "off", "false"].iter().any(|s| v.eq_ignore_ascii_case(s)) => false,
+            _ => larp_shader::emit::host_is_amd(),
+        };
+        tracing::info!(on, "pipelines: SEH guard around the host's Create*PipelineState (LARP_COMPILER_GUARD)");
+        on
+    })
+}
+
+/// The module and offset `address` lies in, else the bare address.
+fn locate_fault_address(address: usize) -> String {
+    use windows_sys::Win32::Foundation::HMODULE;
+    use windows_sys::Win32::System::LibraryLoader::{
+        GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, GetModuleFileNameW,
+        GetModuleHandleExW,
+    };
+    let mut module: HMODULE = std::ptr::null_mut();
+    // SAFETY: looks up the module holding `address` without changing its count.
+    let found = unsafe {
+        GetModuleHandleExW(
+            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+            address as *const u16,
+            &mut module,
+        )
+    };
+    if found == 0 {
+        return format!("{address:#x}");
+    }
+    let mut path = [0u16; 260];
+    // SAFETY: a loaded module; the buffer's length is passed.
+    let len = unsafe { GetModuleFileNameW(module, path.as_mut_ptr(), path.len() as u32) };
+    let path = String::from_utf16_lossy(&path[..len as usize]);
+    let file = path.rsplit('\\').next().unwrap_or(&path);
+    format!("{file}+{:#x}", address.saturating_sub(module as usize))
+}
+
+/// `create`, inside the SEH guard when [`compiler_guard`] is on: a fault
+/// in the driver while it compiles is logged ("compiler fault caught") and
+/// the pipeline refused with `E_FAIL`, so the caller skips it.
+fn guarded<F>(name: &str, mode: &str, create: F) -> windows::core::Result<ID3D12PipelineState>
+where
+    F: FnOnce() -> windows::core::Result<ID3D12PipelineState>,
+{
+    if !compiler_guard() {
+        return create();
+    }
+    struct Ctx<F> {
+        func: Option<F>,
+        result: Option<windows::core::Result<ID3D12PipelineState>>,
+    }
+    unsafe extern "C" fn trampoline<F>(raw: *mut std::ffi::c_void)
+    where
+        F: FnOnce() -> windows::core::Result<ID3D12PipelineState>,
+    {
+        // SAFETY: `raw` points to a live `Ctx<F>` on `guarded`'s stack.
+        let ctx = unsafe { &mut *raw.cast::<Ctx<F>>() };
+        if let Some(func) = ctx.func.take() {
+            ctx.result = Some(func());
+        }
+    }
+    let mut ctx = Ctx { func: Some(create), result: None };
+    let mut fault = SehFault::default();
+    // SAFETY: `trampoline::<F>` runs synchronously inside `larp_seh_call`'s `__try` with a
+    // pointer to `ctx`, which outlives the call.
+    let ok = unsafe { larp_seh_call(trampoline::<F>, (&raw mut ctx).cast(), &raw mut fault) };
+    if ok != 0 {
+        return ctx.result.unwrap_or_else(|| Err(windows::core::Error::from(windows::Win32::Foundation::E_FAIL)));
+    }
+    let access = if fault.code == 0xC000_0005 {
+        let op = match fault.access_kind {
+            0 => "read",
+            1 => "write",
+            _ => "execute",
+        };
+        format!("{op} {:#x}", fault.access_address)
+    } else {
+        String::new()
+    };
+    tracing::error!(
+        mode,
+        blob = name,
+        shaders = %label_now(),
+        exception = %format_args!("{:#010x}", fault.code),
+        at = %locate_fault_address(fault.address as usize),
+        access = %access,
+        "host pipeline: driver shader compiler fault caught by LARP_COMPILER_GUARD; skipping pipeline"
+    );
+    Err(windows::core::Error::from(windows::Win32::Foundation::E_FAIL))
+}
+
 /// The pipeline named `name`, of `kind`: by `create` with its cached blob
 /// if there is one, else (or if the host refuses it) by `create(None)`,
 /// its blob then queued for the writer. Returned once made; queuing waits
@@ -641,7 +759,7 @@ pub(crate) fn pipeline(
             let created = Instant::now();
             let made = {
                 let _call = call("load", name);
-                create(Some(&blob))
+                guarded(name, "load", || create(Some(&blob)))
             };
             match made {
                 Ok(pso) => {
@@ -693,7 +811,7 @@ pub(crate) fn pipeline(
     let created = Instant::now();
     let pso = {
         let _call = call("make", name);
-        create(None)?
+        guarded(name, "make", || create(None))?
     };
     COUNTS.without[kind].add(created.elapsed());
     MADE.fetch_add(1, Relaxed);
@@ -1387,5 +1505,37 @@ mod tests {
         assert!(stopped, "the writer stops once its senders are gone");
         assert_eq!(gate.queued(), 0);
         assert!(peak.load(Relaxed) <= 8 * 1024, "never more queued than the cap");
+    }
+}
+
+#[cfg(test)]
+mod seh_tests {
+    use super::*;
+
+    #[test]
+    fn seh_guard_passes_normal_return() {
+        unsafe extern "C" fn ok_fn(ctx: *mut std::ffi::c_void) {
+            unsafe { *ctx.cast::<u32>() = 42 };
+        }
+        let mut out = 0u32;
+        let mut fault = SehFault::default();
+        // SAFETY: `ok_fn` writes the `u32` it is given.
+        let ok = unsafe { larp_seh_call(ok_fn, (&raw mut out).cast(), &raw mut fault) };
+        assert_eq!((ok, out, fault.code), (1, 42, 0));
+    }
+
+    #[cfg(target_env = "msvc")]
+    #[test]
+    fn seh_guard_catches_null_read_access_violation() {
+        unsafe extern "C" fn null_read(ctx: *mut std::ffi::c_void) {
+            // A read at 0x8, as amdxc64's null dereference.
+            let _ = unsafe { std::ptr::read_volatile((ctx as *const u64).byte_add(8)) };
+        }
+        let mut fault = SehFault::default();
+        // SAFETY: the fault is caught inside the guard.
+        let ok = unsafe { larp_seh_call(null_read, std::ptr::null_mut(), &raw mut fault) };
+        assert_eq!(ok, 0);
+        assert_eq!((fault.code, fault.access_kind, fault.access_address), (0xC000_0005, 0, 0x8));
+        assert_ne!(fault.address, 0);
     }
 }
