@@ -964,7 +964,7 @@ fn diagnose_exit_code(kind: Kind, code: Option<i32>, crash_tail: &str) -> String
             }
         }
         0x887A_0005 | 0x887A_0006 => {
-            "GPU Driver Reset / Device Removed (0x887A0005): On NVIDIA, run Apply NVIDIA Profile in Settings -> Advanced (sets 2 GB shader heap). On 8 GB GPUs, use Series S and close browsers/overlays.".into()
+            "GPU Driver Reset / Device Removed (0x887A0005/6): A known AMD issue we are working on: start the game again (compiled shaders are kept). Turn frame generation off, keep the AMD driver up to date, and on 8 GB cards use Series S and close browsers/overlays. Please send crashes.log and the newest boot-*.err in a GitHub issue.".into()
         }
         0xC000_0409 => {
             "Out of VRAM / Pagefile or Integrated GPU selected (0xC0000409): Set vodka.exe to High Performance GPU in Windows Graphics Settings, use Series S, and ensure Windows Virtual Memory (pagefile) is System Managed.".into()

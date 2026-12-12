@@ -1,8 +1,8 @@
 blank_issues_enabled: false
 contact_links:
   - name: Questions and help
-    url: https://fluxer.gg/KWtkSeP9
-    about: Setup questions and quick help on the VODKA Fluxer server.
-  - name: AMD graphics cards
-    url: https://github.com/larpcity/larp/releases
-    about: VODKA is NVIDIA only. On AMD, please use LarpCity's AMD build.
+    url: https://discord.gg/UbvZsSkxz
+    about: Setup questions and quick help on Discord (QQ group 1137057759).
+  - name: NVIDIA graphics cards
+    url: https://github.com/skuza-oss/vodka
+    about: vodka-rdna is made for AMD Radeon cards. On NVIDIA, use VODKA itself.

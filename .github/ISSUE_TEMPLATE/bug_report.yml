@@ -7,16 +7,16 @@ body:
       value: |
         Thanks for reporting! Reports with **logs and specs** get fixed far faster; without them we usually can't do anything.
 
-        **Before you post:** update to the latest VODKA (launcher sidebar → Check updates) and open **PC Setup** in the launcher; it fixes the most common causes of crashes (pagefile, NVIDIA profile, GPU choice).
+        **Before you post:** update to the latest vodka-rdna (launcher sidebar → Check updates) and open **PC Setup** in the launcher; it fixes the most common causes of crashes (pagefile, GPU choice). Update your AMD driver (Adrenalin) too.
 
-        VODKA is **NVIDIA only**. On AMD, please use [LarpCity's AMD build](https://github.com/larpcity/larp/releases).
+        vodka-rdna is made for **AMD Radeon** cards. On an NVIDIA card, use [VODKA](https://github.com/skuza-oss/vodka) itself.
 
   - type: input
     id: version
     attributes:
-      label: VODKA version
+      label: vodka-rdna version
       description: Shown at the bottom of the launcher sidebar.
-      placeholder: v0.4.13
+      placeholder: v1.1.0
     validations:
       required: true
 
@@ -24,16 +24,16 @@ body:
     id: gpu
     attributes:
       label: Graphics card and VRAM
-      placeholder: RTX 3070 8 GB
+      placeholder: RX 7900 XTX 24 GB
     validations:
       required: true
 
   - type: input
     id: driver
     attributes:
-      label: NVIDIA driver version
-      description: Shown in PC Setup, or NVIDIA App → Drivers.
-      placeholder: "621.47"
+      label: AMD driver (Adrenalin) version
+      description: Shown in PC Setup, or AMD Software → System.
+      placeholder: "26.11.2"
     validations:
       required: true
 
@@ -121,9 +121,9 @@ body:
     attributes:
       label: Checks
       options:
-        - label: I'm on the latest VODKA version.
+        - label: I'm on the latest vodka-rdna version.
           required: true
         - label: I opened PC Setup and applied the recommended fixes (or say below why not).
           required: false
-        - label: I use an NVIDIA graphics card.
+        - label: I use an AMD Radeon graphics card.
           required: true
