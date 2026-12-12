@@ -1214,3 +1214,69 @@ const fn queue_table(newer: bool) -> [*const (); 38] {
 
 static FUNCTIONS: Table<38> = Table(queue_table(false));
 static NEWER_FUNCTIONS: Table<38> = Table(queue_table(true));
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A held wait and a held signal keep a reference of their own to their
+    /// fence (#3033): the title may release its last one first. Draining
+    /// drops it; so does releasing the queue that still holds them.
+    #[test]
+    fn queued_wait_and_signal_retain_fence_until_drained_or_queue_released() {
+        let make_fence = |initial: u64| -> This {
+            let mut out: This = std::ptr::null();
+            assert_eq!(
+                crate::fence::create(std::ptr::null(), initial, 0, &crate::fence::FENCE_IIDS[0], &mut out),
+                S_OK
+            );
+            out
+        };
+        let make_queue = || -> This {
+            let desc = QueueDesc { kind: 0, priority: 0, flags: 0, nodes: 0 };
+            let mut q: This = std::ptr::null();
+            assert_eq!(create(std::ptr::null(), &raw const desc, &QUEUE_IIDS[0], &mut q), S_OK);
+            q
+        };
+        let release_com = |obj: This| -> u32 {
+            // SAFETY: a live object of ours; slot 2 of its table is Release.
+            let rel: extern "system" fn(This) -> u32 = unsafe { std::mem::transmute(*(*obj).table().add(2)) };
+            rel(obj)
+        };
+        let refs = |obj: This| -> u32 {
+            object::add_ref(obj);
+            release_com(obj)
+        };
+
+        let (q, gate, signalled) = (make_queue(), make_fence(0), make_fence(0));
+        assert_eq!(refs(gate), 1);
+        assert_eq!(wait(q, gate, 1), S_OK);
+        assert_eq!(refs(gate), 2, "a held wait retains its fence");
+        assert_eq!(signal(q, signalled, 3), S_OK);
+        assert_eq!(refs(signalled), 2, "a held signal retains its fence");
+
+        // The title lets its own reference go while the wait is held: the
+        // fence lives until the wait is drained.
+        assert_eq!(release_com(gate), 1);
+        assert_eq!(crate::fence::value(gate), 0);
+
+        crate::fence::set(gate, 1);
+        {
+            let _one = releasing(Releaser::Fence);
+            drain_held(false);
+        }
+        assert_eq!(crate::fence::value(signalled), 3);
+        assert_eq!(refs(signalled), 1, "a drained signal drops its reference");
+        assert!(lock(&queue(q).held).is_empty());
+        assert_eq!(release_com(signalled), 0);
+        assert_eq!(release_com(q), 0);
+
+        // A queue released with a wait still held drops the fence's reference.
+        let (q, gate) = (make_queue(), make_fence(0));
+        assert_eq!(wait(q, gate, 1), S_OK);
+        assert_eq!(refs(gate), 2);
+        assert_eq!(release_com(q), 0);
+        assert_eq!(refs(gate), 1, "releasing the queue drops held fence references");
+        assert_eq!(release_com(gate), 0);
+    }
+}

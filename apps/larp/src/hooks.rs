@@ -403,11 +403,14 @@ fn backbuffer_budget_for(w: u32, h: u32) -> Option<u32> {
     // to larp-ultrawide's UI size (its Series S target); a block larger than
     // the use is fine there, as its patches skip the leftover check
     // (title+0x247AF2B).
+    // With the Ultrawide toggle its hud_scale lays the UI out larger (0.8:
+    // 4800x2700 at 2560x1440), and the Series S target with it: the larger.
     let ui_plane = if (w, h) == (3840, 2160) {
         0
     } else {
         let (ui_w, ui_h) = larp_game::settings::ui_plane(w, h);
-        2 * surface(ui_w, ui_h)
+        let ui = 2 * surface(ui_w, ui_h);
+        crate::mods::ultrawide_ui_plane(w, h).map_or(ui, |(uw, uh)| ui.max(2 * surface(uw, uh)))
     };
     u32::try_from((ui_plane + 2 * surface(w, h)).next_multiple_of(0x20_0000)).ok()
 }

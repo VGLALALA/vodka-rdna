@@ -6,10 +6,12 @@
 //!
 //! `LARP_ULTRAWIDE=1` (the launcher's Ultrawide toggle) starts the built-in
 //! VI-Ultrawide by outcome (github.com/outcome/VI-Ultrawide, crate
-//! `larp-ultrawide`), its options in `ultrawide\uw-options.ini`. A 16:10
-//! Resolution (`LARP_RESOLUTION=2560x1600`, ...), which the title's own
-//! mode list lacks, starts its resolution, aspect and UI patches alone, at
-//! that size.
+//! `larp-ultrawide`), its options in `ultrawide\uw-options.ini`, at the
+//! size they give (auto_res: the monitor's), which is then this run's
+//! output. A 16:10 or ultrawide Resolution (`LARP_RESOLUTION=2560x1600`,
+//! ...), which the title's own mode list lacks, starts its resolution,
+//! aspect and UI patches alone, at that size (with the toggle, the ini's
+//! other options too).
 //!
 //! The `.asi` files beside a plugin host ([`ASI_HOSTS`], ViceHook) are left
 //! to that host, which loads them itself once it has loaded; if it fails to
@@ -137,11 +139,17 @@ fn mod_dirs() -> Vec<PathBuf> {
 /// Starts the built-in VI-Ultrawide ([`larp_ultrawide`]) when
 /// `LARP_ULTRAWIDE=1`, its options in `ultrawide\uw-options.ini` beside the
 /// executable; or, for a Resolution the title does not list
-/// ([`unlisted_resolution`], 16:10), only its resolution, aspect and UI
-/// patches at that size, whatever the toggle says: the ini is not used
-/// then, and the back-buffer block, heaps and page pool stay this layer's
-/// (`hooks` capacities and `backbuffer_budget`, sized from that output).
-/// `game_dir` is the title's folder (its version check).
+/// ([`unlisted_resolution`], 16:10 and ultrawide), its resolution, aspect
+/// and UI patches at that size, whatever the toggle says (with the toggle,
+/// the ini's other options too). Either way it is hosted
+/// ([`larp_ultrawide::start_hosted`]): the back-buffer block, heaps and
+/// page pool stay this layer's (`hooks` capacities and
+/// `backbuffer_budget`), sized from the output the patches give the title,
+/// which is this run's output ([`run_output`]). Unhosted, its own sizes
+/// for them went in first, this layer's stock-byte checks refused, and the
+/// title broke at its back-buffer block's check (title+0x56a2afd), sized
+/// for the Resolution option's 2560x1440 while it drew at the monitor's
+/// 3440x1440. `game_dir` is the title's folder (its version check).
 pub fn start_ultrawide(game_dir: Option<&Path>) {
     let toggled = std::env::var("LARP_ULTRAWIDE").is_ok_and(|v| v.trim() == "1");
     let custom = unlisted_resolution();
@@ -151,26 +159,57 @@ pub fn start_ultrawide(game_dir: Option<&Path>) {
     let Some(dir) = std::env::current_exe().ok().and_then(|exe| exe.parent().map(|d| d.join("ultrawide"))) else {
         return;
     };
-    let started = larp_ultrawide::start_at(dir, game_dir.map(Path::to_path_buf), custom);
-    if started.patching && started.res.is_some() {
+    let started = larp_ultrawide::start_hosted(dir, game_dir.map(Path::to_path_buf), toggled, custom);
+    if let Some((w, h)) = run_output(&started, custom) {
+        larp_hle::settings::fix_output(w, h);
+    }
+    if started.patching
+        && let Some(res) = started.res
+    {
         // Asked at the title's first settings apply: whether the patches went
         // in, which the output size and the back-buffer budget follow.
         larp_hle::settings::any_size_patches(larp_ultrawide::settle);
+        if let Some(ui) = started.ui {
+            let _ = UI_PLANE.set((res, ui));
+        }
     }
     let res = started.res.map_or("the title's own".to_string(), |(w, h)| format!("{w}x{h}"));
-    tracing::info!(res = %res, patching = started.patching, toggled, hosted = custom.is_some(), "ultrawide on");
+    tracing::info!(res = %res, patching = started.patching, toggled, custom = custom.is_some(), "ultrawide on");
     match custom {
         Some(_) if toggled => eprintln!(
-            "Resolution {res} is not one the title lists: its any-resolution patches (VI-Ultrawide by outcome) are on at that size; uw-options.ini is not used with a 16:10 Resolution."
+            "Resolution {res} is not one the title lists: its any-resolution patches (VI-Ultrawide by outcome) are on at that size, with the other options in {}.",
+            started.ini.display()
         ),
         Some(_) => eprintln!(
             "Resolution {res} is not one the title lists: its any-resolution patches (VI-Ultrawide by outcome) are on at that size."
         ),
         None => eprintln!(
-            "Ultrawide on (VI-Ultrawide by outcome): {res} resolution; options in {}.",
+            "Ultrawide on (VI-Ultrawide by outcome): {res} resolution (in place of the Resolution option's); options in {}.",
             started.ini.display()
         ),
     }
+}
+
+/// The output size [`start_ultrawide`] fixes for this run
+/// ([`larp_hle::settings::fix_output`]): the size VI-Ultrawide patches the
+/// title's output to (its `output_code`, whatever the title's settings
+/// say), when it was started from the toggle with a size of its own
+/// (auto_res, the monitor's, or res_x/res_y). With a Resolution the title
+/// does not list (`custom`) that is the size already, and with none the
+/// Resolution option's stays.
+fn run_output(started: &larp_ultrawide::Started, custom: Option<(u32, u32)>) -> Option<(u32, u32)> {
+    started.res.filter(|_| started.patching && custom.is_none())
+}
+
+/// VI-Ultrawide's output and the UI size it lays the UI out at there (its
+/// hud_scale), which its patches size the Series S UI plane's target to.
+static UI_PLANE: std::sync::OnceLock<((u32, u32), (u32, u32))> = std::sync::OnceLock::new();
+
+/// The UI plane VI-Ultrawide makes for a `w` x `h` output, when it was
+/// started at that size: for `hooks` `backbuffer_budget`, which otherwise
+/// takes the default hud_scale's (`larp_game::settings::ui_plane`).
+pub fn ultrawide_ui_plane(w: u32, h: u32) -> Option<(u32, u32)> {
+    UI_PLANE.get().filter(|(res, _)| *res == (w, h)).map(|&(_, ui)| ui)
 }
 
 /// The Resolution option's size (`LARP_RESOLUTION`) when the title's own
@@ -223,8 +262,25 @@ pub fn load_mods() {
 
 #[cfg(test)]
 mod tests {
-    use super::{ModEvent, load_folders};
+    use super::{ModEvent, load_folders, run_output};
     use std::path::PathBuf;
+
+    #[test]
+    fn the_toggles_size_is_the_runs_output() {
+        let started = |res: Option<(u32, u32)>| larp_ultrawide::Started {
+            res,
+            patching: res.is_some(),
+            ui: None,
+            ini: PathBuf::from("uw-options.ini"),
+        };
+        // The toggle, auto_res at a 3440x1440 monitor: that, whatever the
+        // Resolution option (2560x1440 in the log) asked.
+        assert_eq!(run_output(&started(Some((3440, 1440))), None), Some((3440, 1440)));
+        // The toggle without a size: the Resolution option's stays.
+        assert_eq!(run_output(&started(None), None), None);
+        // A Resolution the title does not list: already the run's.
+        assert_eq!(run_output(&started(Some((2560, 1600))), Some((2560, 1600))), None);
+    }
 
     fn run(folders: Vec<Vec<&str>>, fail: &[&str]) -> Vec<ModEvent> {
         let folders = folders.into_iter().map(|f| f.into_iter().map(PathBuf::from).collect()).collect();

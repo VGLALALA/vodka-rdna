@@ -75,6 +75,7 @@ VODKA never checked for an AMD card, so none of the workarounds larp's AMD build
   - uniform descriptor indices read from the first lane in pixel shaders (`LARP_HEAP_FIRST_LANE`);
   - coherent UAVs across group barriers (`LARP_COHERENT_VIEWS`);
   - killed pixels leave at the kill (`LARP_NO_LIVE_QUADS`);
+  - of those, every pixel goes on past the kill and the killed ones are discarded at the end, so foliage has no stepped outlines against the sky (`LARP_KILLS_GO_ON`, larp #3535; off by default on RX 6000 cards, where `all` turns it on; it also takes a list of shader hashes);
   - plain integer forms in place of bit-field and wide-multiply operations (`LARP_PLAIN_INTS`);
   - 32-lane forms for programs that do not translate for 64 lanes;
   - at most 8 pipeline workers, and the breakable-glass prepass left out (`LARP_AMD_GLASS_PREPASS=1` makes it).

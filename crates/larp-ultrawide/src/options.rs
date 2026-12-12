@@ -154,9 +154,9 @@ pub struct Options {
     pub borderless: Borderless,
     /// Loading screen art zoomed to fill the screen (the game's own way) instead of fitted with bars.
     pub loading_fill: bool,
-    /// VODKA: started for its own Resolution option (a size the title does not list). VODKA sizes the back-buffer
-    /// block, the render-target heaps and the page pool itself (from that size, at stock-byte-checked sites), so
-    /// those are left alone here; only the resolution, aspect and UI patches are made.
+    /// VODKA: started by VODKA (its Ultrawide toggle, or its Resolution option asking for a size the title does not
+    /// list). VODKA sizes the back-buffer block, the render-target heaps and the page pool itself (from the output, at
+    /// stock-byte-checked sites), so those are left alone here; every other patch is made as asked.
     pub hosted: bool,
 }
 
@@ -182,6 +182,11 @@ fn number(text: &str, key: &str, lo: f64, hi: f64) -> Option<f64> {
 }
 
 pub fn options() -> Options {
+    options_with(true)
+}
+
+/// VODKA: [`options`], auto_res left out unless `auto` (a size given in its place, [`hosted`]).
+pub fn options_with(auto: bool) -> Options {
     let path = dll_dir().join(INI_NAME);
     let mut text = std::fs::read_to_string(&path).ok();
     if let Some(migrated) = text.as_deref().and_then(migrate_disable_fsr) {
@@ -200,13 +205,25 @@ pub fn options() -> Options {
         text = Some(out);
     }
     let mut o = parse(&text.unwrap_or_default());
-    if o.res.is_none() && o.auto_res {
+    if auto && o.res.is_none() && o.auto_res {
         o.res = screen_size();
         match o.res {
             Some((w, h)) => eprintln!("uw: auto_res: using the monitor's {w}x{h}"),
             None => eprintln!("uw: auto_res: monitor size unknown or out of range; resolution left alone"),
         }
     }
+    o
+}
+
+/// VODKA: the options of a hosted start (`crate::start_hosted`): the ini's (`ini`, read with the Ultrawide toggle)
+/// or none, `res` (VODKA's Resolution option, a size the title does not list) in place of the ini's own size, and
+/// `hosted` set, so the capacities VODKA sizes from the output are not patched here whichever way the size came.
+pub fn hosted(ini: Option<Options>, res: Option<(u32, u32)>) -> Options {
+    let mut o = ini.unwrap_or_default();
+    if res.is_some() {
+        o.res = res;
+    }
+    o.hosted = true;
     o
 }
 
@@ -337,6 +354,25 @@ mod tests {
         assert!(new.find("This file is created once").unwrap() < a && a < r && r < h, "{new}");
         assert!(new.contains("auto_res = true\n\n// Output resolution") && new.contains("res_x = 3440\nres_y = 1440\n"));
         assert_eq!(top_up(&new), new, "nothing to add twice");
+    }
+
+    #[test]
+    fn a_hosted_start_keeps_the_ini_but_leaves_the_capacities_to_vodka() {
+        // The Ultrawide toggle: the ini's size and features, hosted.
+        let ini = || parse("res_x = 3440\nres_y = 1440\nfov_scale = 1.2\nhud_scale = 0.8\n");
+        let o = hosted(Some(ini()), None);
+        assert!(o.hosted && o.res == Some((3440, 1440)) && o.fov == Some(1.2) && o.hud_scale == Some(0.8));
+        // The toggle with a Resolution the title does not list: that size, the ini's features kept.
+        let o = hosted(Some(ini()), Some((2560, 1600)));
+        assert!(o.hosted && o.res == Some((2560, 1600)) && o.fov == Some(1.2));
+        // That Resolution alone: its size only, no ini.
+        let o = hosted(None, Some((2560, 1600)));
+        assert!(o.hosted && o.res == Some((2560, 1600)) && o.fov.is_none() && o.hud_scale.is_none());
+        // The toggle without a size (auto_res off): the ini's features, nothing sized.
+        let o = hosted(Some(parse("fov_scale = 1.2\n")), None);
+        assert!(o.hosted && o.res.is_none() && o.fov == Some(1.2));
+        // An unhosted read (VI-Ultrawide's own start) stays unhosted.
+        assert!(!ini().hosted);
     }
 
     #[test]
