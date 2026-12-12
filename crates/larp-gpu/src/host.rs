@@ -2631,6 +2631,13 @@ fn record_twin_copy(
     true
 }
 
+/// Whether new tile mappings go behind the copy queue's writes in flight
+/// ([`Host::tiles_send`]): on unless `LARP_TILES_AFTER_COPIES=0`.
+fn tiles_after_copies() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("LARP_TILES_AFTER_COPIES").map_or(true, |v| v.trim() != "0"))
+}
+
 /// Whether device-removed data is on (`LARP_D3D12_DRED`, in every
 /// build): the runtime keeps each list's commands by kind and how far the
 /// card came in it, and names what a faulting address lies in. A diagnostics
@@ -9595,14 +9602,21 @@ impl Host {
     /// goes behind every copy-queue write sent so far and every compute
     /// flight ([`Host::behind_copies`], [`Host::graphics_send`]): a list
     /// that holds nothing of the tiles may still read or write them there.
-    /// New mappings need no wait: nothing sent before them reaches their
-    /// tiles. Either way the send is marked, so that every compute submission
-    /// from here on goes behind it ([`Host::sends_signal`]).
+    /// New mappings go behind the copy-queue writes sent so far as well:
+    /// the copy queue writes other chunks of the same buffers, and D3D12's
+    /// debug layer calls a mapping of a resource another queue has writes
+    /// to in the air a race (message 1047; larp-amd be97eb5 saw them ahead
+    /// of a page fault on an RX 9070 XT). `LARP_TILES_AFTER_COPIES=0`
+    /// leaves that wait out. Either way the send is marked, so that every
+    /// compute submission from here on goes behind it ([`Host::sends_signal`]).
     pub(crate) fn tiles_send(&self, unmaps: bool, send: impl FnOnce(&ID3D12CommandQueue)) {
         if unmaps {
             self.behind_copies(crate::queues::GRAPHICS);
             self.graphics_send(crate::queues::SEND_TILES, |_| false);
         } else {
+            if tiles_after_copies() {
+                self.behind_copies(crate::queues::GRAPHICS);
+            }
             self.sends_made.store(true, Ordering::Relaxed);
         }
         crate::submitzones::host(|| send(&self.queues[crate::queues::GRAPHICS]));
