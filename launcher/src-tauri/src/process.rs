@@ -1060,15 +1060,15 @@ fn diagnose_cpp_exception(kind: Kind, crash_tail: &str) -> String {
     }
     message.push_str(". ");
     let hint = if lower.contains("887a0005") || lower.contains("887a0006") || lower.contains("887a0007") {
-        "The GPU driver reset: run Apply NVIDIA Profile in Settings -> Advanced, use Series S on 8 GB cards, and close browsers and overlays."
+        "The GPU driver reset: start the game again (compiled shaders are kept), keep frame generation off, update the AMD driver, use Series S on 8 GB cards, and close browsers and overlays."
     } else if lower.contains("d3d12 xdxr error") || lower.contains("887e0003") {
-        "D3D12 / Agility SDK initialization failed: open Runtimes -> verify Direct3D 12 Agility SDK, set vodka.exe to High Performance NVIDIA GPU in Windows Graphics Settings, and close overlays (RivaTuner/MSI Afterburner)."
+        "Direct3D 12 could not start: the D3D12 folder beside vodka.exe holds another version of the Agility SDK (0x887E0003). Open Runtimes, select Direct3D 12 Agility SDK and reinstall it (or delete the D3D12 folder and press Install All). Also set vodka.exe to the high-performance GPU in Windows Graphics Settings and close overlays (RivaTuner/MSI Afterburner)."
     } else if lower.contains("8007000e") || lower.contains("bad_alloc") || lower.contains("out of memory") {
         "Windows ran out of memory: set your pagefile to System Managed and close other heavy apps."
     } else if lower.contains("sl.") || lower.contains("mfgunlocker") || lower.contains("nvngx") {
-        "It came from DLSS / Frame Generation: turn off Built-in MFG-Unlocker or Frame Generation and update your NVIDIA driver."
+        "It came from frame generation: turn Frame Generation off and update your GPU driver."
     } else {
-        "Update your GPU driver, try with Frame Generation and Built-in MFG-Unlocker off, and click Play again. If it keeps happening, report it on GitHub with your logs (Console -> Open Logs Folder)."
+        "Update your AMD driver, try with Frame Generation off, and click Play again. If it keeps happening, report it on GitHub with your logs (Console -> Open Logs Folder)."
     };
     message.push_str(hint);
     message
