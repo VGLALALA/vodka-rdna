@@ -455,6 +455,7 @@ export const upscalingTabFields: string[] = [
   'frame_generator',
   'useMfgUnlocker',
   'reflex',
+  'anti_lag',
 ]
 
 /** Game & everyday paths tab (launch preference + core user directories). */
@@ -494,6 +495,7 @@ export const friendlyDescriptions: Record<string, string> = {
   frame_generation: 'Inserts generated frames between rendered frames for smoother motion (FSR is 2×; XeSS is 2× on NVIDIA/AMD and up to 4× on Intel Arc).',
   frame_generator: 'DLSS uses NVIDIA Streamline (2×–4×); FSR works on any GPU (2×); XeSS runs at 2× on NVIDIA/AMD and 2×–4× on Intel Arc.',
   reflex: 'Reduces input latency, especially helpful with DLSS Frame Generation.',
+  anti_lag: 'AMD Anti-Lag 2: reduces input latency on Radeon cards (Adrenalin 24.x or newer). On by default.',
   texture_detail: 'Lowering texture detail saves VRAM on 8 GB GPUs.',
   motion_blur: 'Camera and object motion blur.',
   depth_of_field: 'Experimental. Off keeps distant scenes and backgrounds sharp (applies on next launch).',
@@ -563,6 +565,11 @@ export const segmentedTitleControls: Record<string, SegmentedOption[]> = {
     { value: 'off', label: 'Off' },
     { value: 'on', label: 'On' },
     { value: 'boost', label: 'Boost' },
+  ],
+  anti_lag: [
+    { value: 'default', label: 'Auto' },
+    { value: 'off', label: 'Off' },
+    { value: 'on', label: 'On' },
   ],
   texture_detail: [
     { value: 'default', label: 'Full', matches: ['default', 'full'] },

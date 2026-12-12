@@ -99,6 +99,7 @@ mod primitive;
 pub mod query;
 pub mod queue;
 mod queues;
+pub mod antilag;
 pub mod reflex;
 pub mod streamline;
 pub mod regions;

@@ -14209,6 +14209,7 @@ impl Meter {
             self.logged = std::time::Instant::now();
             self.intervals_line();
             crate::reflex::line();
+            crate::antilag::line();
             #[cfg(feature = "diagnostics")]
             crate::descriptor::makings_line();
             #[cfg(feature = "diagnostics")]
@@ -14616,6 +14617,9 @@ impl Host {
                 let called = std::time::Instant::now();
                 if xefg {
                     crate::xefg::before_present();
+                } else {
+                    // A real frame (frame generation's own presents mark theirs).
+                    crate::antilag::frame_type(false);
                 }
                 let (sync_interval, flags) = present_params();
                 presented(p.swap_chain.Present(sync_interval, flags));

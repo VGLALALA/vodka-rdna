@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **AMD Anti-Lag 2** (`anti_lag` in F10 and settings.ini, `LARP_ANTI_LAG`, launcher option; on by default on Radeon, Adrenalin 24 or newer): the driver delays each game tick so input is read as late as the card allows. A port of AMD's Anti-Lag 2 SDK (MIT); frame generation presents are marked; paused while XeSS frame generation uses Intel XeLL.
+
 ## 1.0.0 — vodka-rdna: first release (AMD Radeon)
 
 Based on VODKA 0.5.5 (published first as 0.5.5-rdna.2). Everything below is vodka-rdna's own; VODKA's notes follow.
