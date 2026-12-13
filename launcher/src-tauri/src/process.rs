@@ -554,10 +554,7 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
         child.arg("-skipToIIS");
     }
     for (key, value) in &launch.custom_env {
-        let k = key.trim();
-        if !k.is_empty() {
-            child.env(k, value);
-        }
+        child.env(key, value);
     }
     Ok(child)
 }
@@ -721,7 +718,13 @@ impl Runner {
                     .launch
                     .custom_env
                     .iter()
-                    .map(|(k, v)| format!("{k}={v}"))
+                    .map(|(k, v)| {
+                        if k.to_ascii_uppercase().starts_with("LARP_") {
+                            format!("{k}={v}")
+                        } else {
+                            format!("{k}=<redacted>")
+                        }
+                    })
                     .collect::<Vec<_>>()
                     .join(" ");
                 output.note(format!("Custom env: {pairs}"));

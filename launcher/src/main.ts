@@ -4013,11 +4013,14 @@ function wireEvents(): void {
           keyEl?.focus()
           return
         }
-        const env = { ...(config.launch.customEnv ?? {}) }
-        env[key] = val
+        const prev = { ...(config.launch.customEnv ?? {}) }
+        const env = { ...prev, [key]: val }
         config.launch.customEnv = env
         drawSettingsTabContent()
-        void saveConfig(`${key}=${val}`).catch(() => undefined)
+        void saveConfig(`${key}=${val}`).catch(() => {
+          config.launch.customEnv = prev
+          drawSettingsTabContent()
+        })
         return
       } else if (button.dataset.kbSprint && bindingsState) {
         bindingsState.sprintMode = button.dataset.kbSprint as SprintMode
@@ -4141,10 +4144,13 @@ function wireEvents(): void {
       }
     } else if (target.dataset.envVal) {
       const key = target.dataset.envVal
-      const env = { ...(config.launch.customEnv ?? {}) }
-      env[key] = target.value
+      const prev = { ...(config.launch.customEnv ?? {}) }
+      const env = { ...prev, [key]: target.value }
       config.launch.customEnv = env
-      void saveConfig(`${key}=${target.value}`).catch(() => undefined)
+      void saveConfig(`${key}=${target.value}`).catch(() => {
+        config.launch.customEnv = prev
+        drawSettingsTabContent()
+      })
     } else if (target.dataset.swatchHex) {
       const token = target.dataset.swatchHex
       if (!isValidHex(target.value)) {

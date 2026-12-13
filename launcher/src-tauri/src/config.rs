@@ -362,6 +362,28 @@ impl Config {
                 .is_none_or(|amount| amount <= (u64::MAX >> 30)),
             "DirectStorage cache cap is too large"
         );
+        const RESERVED_ENV_KEYS: &[&str] = &[
+            "PATH",
+            "PATHEXT",
+            "SYSTEMROOT",
+            "WINDIR",
+            "COMSPEC",
+            "APPDATA",
+            "LOCALAPPDATA",
+            "USERPROFILE",
+            "TEMP",
+            "TMP",
+            "LARP_GAME_DIR",
+            "LARP_DATA_DIR",
+            "LARP_CACHE_DIR",
+            "LARP_SHADER_REPLACE",
+            "LARP_MFG_UNLOCKER",
+            "LARP_DLSS_PATH",
+            "LARP_FSR_PATH",
+            "LARP_XESS_PATH",
+            "LARP_STREAMLINE_DIR",
+            "LARP_MNK_BINDINGS",
+        ];
         for (key, value) in &options.custom_env {
             ensure!(
                 !key.is_empty()
@@ -370,6 +392,11 @@ impl Config {
                         .bytes()
                         .all(|b| b.is_ascii_alphanumeric() || b == b'_'),
                 "Invalid environment variable name: {key}"
+            );
+            let upper = key.to_ascii_uppercase();
+            ensure!(
+                !RESERVED_ENV_KEYS.contains(&upper.as_str()),
+                "Cannot override managed or system environment variable: {key}"
             );
             ensure!(
                 !value.contains(['\0', '\r', '\n']),
@@ -615,6 +642,20 @@ mod tests {
             .launch
             .custom_env
             .insert("BAD=NAME".into(), "1".into());
+        assert!(config.validate().is_err());
+        config.launch.custom_env.remove("BAD=NAME");
+
+        config
+            .launch
+            .custom_env
+            .insert("PATH".into(), "C:\\evil".into());
+        assert!(config.validate().is_err());
+        config.launch.custom_env.remove("PATH");
+
+        config
+            .launch
+            .custom_env
+            .insert("LARP_GAME_DIR".into(), "D:\\other".into());
         assert!(config.validate().is_err());
     }
 }
