@@ -719,8 +719,13 @@ impl Runner {
                     .custom_env
                     .iter()
                     .map(|(k, v)| {
-                        if k.to_ascii_uppercase().starts_with("LARP_") {
-                            format!("{k}={v}")
+                        let upper = k.to_ascii_uppercase();
+                        if upper.starts_with("LARP_") {
+                            if MANAGED_LARP_ENV_KEYS.contains(&upper.as_str()) {
+                                format!("{k}={v} (overrides launcher setting)")
+                            } else {
+                                format!("{k}={v}")
+                            }
                         } else {
                             format!("{k}=<redacted>")
                         }

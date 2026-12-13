@@ -384,6 +384,7 @@ impl Config {
             "LARP_STREAMLINE_DIR",
             "LARP_MNK_BINDINGS",
         ];
+        let mut seen_upper = std::collections::HashSet::with_capacity(options.custom_env.len());
         for (key, value) in &options.custom_env {
             ensure!(
                 !key.is_empty()
@@ -397,6 +398,10 @@ impl Config {
             ensure!(
                 !RESERVED_ENV_KEYS.contains(&upper.as_str()),
                 "Cannot override managed or system environment variable: {key}"
+            );
+            ensure!(
+                seen_upper.insert(upper),
+                "Duplicate environment variable name (case-insensitive): {key}"
             );
             ensure!(
                 !value.contains(['\0', '\r', '\n']),
@@ -656,6 +661,20 @@ mod tests {
             .launch
             .custom_env
             .insert("LARP_GAME_DIR".into(), "D:\\other".into());
+        assert!(config.validate().is_err());
+        config.launch.custom_env.remove("LARP_GAME_DIR");
+
+        config
+            .launch
+            .custom_env
+            .insert("larp_d3d12_dred".into(), "0".into());
+        assert!(config.validate().is_err());
+        config.launch.custom_env.remove("larp_d3d12_dred");
+
+        config
+            .launch
+            .custom_env
+            .insert("LARP_TEST_CTRL".into(), "a\nb".into());
         assert!(config.validate().is_err());
     }
 }
