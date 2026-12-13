@@ -231,6 +231,7 @@ pub(crate) const FAST_FP: u32 = 512;
 /// On an AMD host with `LARP_SHADER_OPT` unset, the fast float math (`FAST_FP` and
 /// `FAST_MUL_LEGACY`) is left out ([`amd_strict_fp`]): it is read at each call, after the host
 /// device says its vendor, so the cache key and the translation agree.
+/// The opt-in lighting exception is keyed per program in by_hash::rules_for.
 pub fn shader_opt() -> u32 {
     static PASSES: std::sync::OnceLock<(u32, bool)> = std::sync::OnceLock::new();
     let (passes, asked) = *PASSES.get_or_init(|| {
@@ -238,11 +239,23 @@ pub fn shader_opt() -> u32 {
         let asked = value.as_deref().is_some_and(|v| !v.trim().is_empty());
         (parse_shader_opt(value.as_deref()), asked)
     });
-    if !asked && amd_strict_fp() {
+    if !asked && amd_strict_fp() && !by_hash::current_lowering().gather_fast_fp {
         passes & !(FAST_FP | FAST_MUL_LEGACY)
     } else {
         passes
     }
+}
+
+#[test]
+fn lighting_compatibility_stays_scoped_to_the_active_translation() {
+    use by_hash::{Lowering, current_lowering, enter_lowering};
+    assert!(!current_lowering().gather_fast_fp);
+    {
+        let _guard = enter_lowering(Lowering { gather_fast_fp: true, ..Lowering::default() });
+        assert!(current_lowering().gather_fast_fp);
+        std::thread::spawn(|| assert!(!current_lowering().gather_fast_fp)).join().unwrap();
+    }
+    assert!(!current_lowering().gather_fast_fp);
 }
 
 /// Whether an AMD host runs the translation without fast float math (`LARP_AMD_FAST_FP=1`

@@ -351,6 +351,18 @@ const EXCHANGED_ADDS: &[u64] = include!("by_hash/exchanged_adds.rs");
 /// start but not its end. What the program reads past its view: with the entries.
 const BOUNDED_SCALAR_READS: &[u64] = include!("by_hash/bounded_scalar_reads.rs");
 
+/// Indirect lighting passes from the same barrier interval as two RX 9070 XT
+/// page faults. Keep the experiment off unless explicitly requested. The two
+/// stopped dispatches alone do not identify the instruction that faulted.
+const AMD_LIGHT_GATHERS: &[u64] = include!("by_hash/amd_light_gathers.rs");
+
+fn gather_fast_fp(h: u64) -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    super::amd_strict_fp()
+        && *ENABLED.get_or_init(|| std::env::var("LARP_AMD_GATHER_FAST_FP").is_ok_and(|v| v.trim() == "1"))
+        && AMD_LIGHT_GATHERS.contains(&h)
+}
+
 /// The lowering details switched on for one program. The default switches nothing on.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct Lowering {
@@ -372,6 +384,7 @@ pub(super) struct Lowering {
     pub exchanged_adds: bool,
     /// [`BOUNDED_SCALAR_READS`].
     pub bounded_scalar_reads: bool,
+    pub gather_fast_fp: bool,
     /// Table view containing a scalar unsigned UAV: user-data index and table dword.
     pub uint_buffer: Option<(u8, u32)>,
 }
@@ -392,6 +405,7 @@ fn lowering_of(h: u64) -> Lowering {
         ordered_views: ORDERED_VIEWS.contains(&h),
         exchanged_adds: EXCHANGED_ADDS.contains(&h),
         bounded_scalar_reads: BOUNDED_SCALAR_READS.contains(&h),
+        gather_fast_fp: gather_fast_fp(h),
         // The shadow and raster classifiers access packed tile flags through R32_UINT.
         // On for AMD hosts, off for others (LARP_CLASSIFIER_UINT=1 / =0 decides): with it
         // on the tiled shadows broke on the RTX 5060 (the scene lost most of its shadows),
@@ -427,6 +441,7 @@ thread_local! {
             ordered_views: false,
             exchanged_adds: false,
             bounded_scalar_reads: false,
+            gather_fast_fp: false,
             uint_buffer: None,
         }) };
 }
@@ -561,7 +576,7 @@ pub fn rules_for(container: &[u8]) -> [u8; 32] {
     if l != Lowering::default() {
         let Lowering {
             alike, halves, batch, counted, chosen_samplers, own_barriers, ordered_views, exchanged_adds,
-            bounded_scalar_reads, uint_buffer,
+            bounded_scalar_reads, gather_fast_fp, uint_buffer,
         } = l;
         f.u64(4);
         for on in [alike, halves, batch, counted, chosen_samplers] {
@@ -585,6 +600,9 @@ pub fn rules_for(container: &[u8]) -> [u8; 32] {
         // as it was.
         if bounded_scalar_reads {
             f.u64(9);
+        }
+        if gather_fast_fp {
+            f.u64(11);
         }
         any = true;
     }
@@ -718,8 +736,28 @@ mod loops_open_tests {
     }
 
     #[test]
+    fn lighting_compatibility_only_applies_to_the_selected_amd_programs() {
+        use crate::emit::lower::TEST_HOST_AMD;
+        let requested = std::env::var("LARP_AMD_GATHER_FAST_FP").is_ok_and(|v| v.trim() == "1");
+        let saved = TEST_HOST_AMD.replace(Some(true));
+        let expected = requested && crate::emit::amd_strict_fp();
+        assert_eq!(AMD_LIGHT_GATHERS.len(), 31);
+        for h in [0xc7feccae4e01e454, 0x84eafa50504bc9ef] {
+            assert!(AMD_LIGHT_GATHERS.contains(&h));
+            assert_eq!(lowering_of(h).gather_fast_fp, expected);
+        }
+        // Adjacent dispatches and the temporal resolve keep the host default.
+        for h in [0x5aaa5696da08522b, 0x136986812880cead, 0x71883e40620a567a] {
+            assert!(!lowering_of(h).gather_fast_fp);
+        }
+        TEST_HOST_AMD.set(Some(false));
+        assert!(AMD_LIGHT_GATHERS.iter().all(|&h| !lowering_of(h).gather_fast_fp));
+        TEST_HOST_AMD.set(saved);
+    }
+
+    #[test]
     fn tables_name_each_program_once() {
-        let tables: [(&str, Vec<u64>); 14] = [
+        let tables = [
             ("TABLE", TABLE.iter().map(|e| e.0).collect()),
             ("WHOLE", WHOLE.iter().map(|e| e.0).collect()),
             ("OWN_BARRIERS", OWN_BARRIERS.iter().map(|e| e.0).collect()),
@@ -732,6 +770,7 @@ mod loops_open_tests {
             ("ORDERED_VIEWS", ORDERED_VIEWS.to_vec()),
             ("EXCHANGED_ADDS", EXCHANGED_ADDS.to_vec()),
             ("BOUNDED_SCALAR_READS", BOUNDED_SCALAR_READS.to_vec()),
+            ("AMD_LIGHT_GATHERS", AMD_LIGHT_GATHERS.to_vec()),
             ("STRIPPED_GONE", STRIPPED_GONE.to_vec()),
             ("LOOPS_OPEN", LOOPS_OPEN.to_vec()),
         ];
