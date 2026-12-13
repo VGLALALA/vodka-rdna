@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeMap,
     env, fs,
     path::{Path, PathBuf},
 };
@@ -71,6 +72,8 @@ pub struct LaunchOptions {
     pub dstorage_cache_gb: Option<u64>,
     pub use_mfg_unlocker: bool,
     pub mfg_unlocker: PathBuf,
+    #[serde(default)]
+    pub custom_env: BTreeMap<String, String>,
 }
 
 impl Default for LaunchOptions {
@@ -107,6 +110,7 @@ impl Default for LaunchOptions {
             dstorage_cache_gb: None,
             use_mfg_unlocker: false,
             mfg_unlocker: PathBuf::new(),
+            custom_env: BTreeMap::new(),
         }
     }
 }
@@ -358,6 +362,20 @@ impl Config {
                 .is_none_or(|amount| amount <= (u64::MAX >> 30)),
             "DirectStorage cache cap is too large"
         );
+        for (key, value) in &options.custom_env {
+            ensure!(
+                !key.is_empty()
+                    && key.len() <= 128
+                    && key
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'_'),
+                "Invalid environment variable name: {key}"
+            );
+            ensure!(
+                !value.contains(['\0', '\r', '\n']),
+                "Invalid environment variable value for {key}"
+            );
+        }
         ensure!(
             matches!(
                 self.theme.preset.as_str(),
@@ -579,5 +597,24 @@ mod tests {
             Config::load(dir.path()).unwrap().theme.colors["accent"],
             "#333333"
         );
+    }
+
+    #[test]
+    fn custom_env_round_trips_and_validates_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = Config::initial(dir.path());
+        config
+            .launch
+            .custom_env
+            .insert("LARP_D3D12_DRED".into(), "1".into());
+        config.save(dir.path()).unwrap();
+        let loaded = Config::load(dir.path()).unwrap();
+        assert_eq!(loaded.launch.custom_env["LARP_D3D12_DRED"], "1");
+
+        config
+            .launch
+            .custom_env
+            .insert("BAD=NAME".into(), "1".into());
+        assert!(config.validate().is_err());
     }
 }

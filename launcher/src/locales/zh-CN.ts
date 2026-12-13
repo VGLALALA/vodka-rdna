@@ -938,4 +938,10 @@ export const zhCN: Readonly<Record<string, string>> = {
   "Play finished": "游戏已结束",
   "Prepare Shaders finished": "着色器准备完成",
   "NVIDIA Shader Profile finished": "NVIDIA 着色器配置已完成",
+  "Custom Environment Variables": "自定义环境变量",
+  "Quick Diagnostic Presets": "常用诊断预设",
+  "Click to toggle common debugging and workaround flags passed to vodka.exe on launch.": "点击即可快速开关启动 vodka.exe 时传入的常用调试与排错环境变量。",
+  "Add Variable": "添加环境变量",
+  "Overrides launcher defaults when set (e.g. LARP_D3D12_DRED = 1).": "设置后会覆盖启动器默认值（例如 LARP_D3D12_DRED = 1）。",
+  "Invalid variable name (use letters, digits, underscores).": "环境变量名无效（仅支持字母、数字和下划线）。",
 }
