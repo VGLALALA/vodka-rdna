@@ -36,7 +36,7 @@ jobs:
           curl -fsSL https://apt.llvm.org/llvm.sh -o /tmp/llvm.sh
           chmod +x /tmp/llvm.sh
           sudo /tmp/llvm.sh 20
-          for tool in llvm-lib lld-link; do
+          for tool in llvm-ar llvm-lib lld-link llvm-ranlib; do
             candidate=$(find /usr/lib/llvm-20/bin /usr/bin -maxdepth 1 \( -type f -o -type l \) \( -name "$tool" -o -name "${tool}-[0-9]*" \) 2>/dev/null | sort -V | tail -n 1)
             if [ -z "$candidate" ]; then
               echo "Could not find $tool from the Ubuntu LLVM packages" >&2
