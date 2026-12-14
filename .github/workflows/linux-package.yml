@@ -1,0 +1,56 @@
+name: Linux portable package
+
+on:
+  pull_request:
+    paths:
+      - "linux/**"
+      - "apps/**"
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".github/workflows/linux-package.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.88.0
+          targets: x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+      - name: Install cross compiler and DXC
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld llvm
+          cargo install cargo-xwin --locked
+          curl -fsSL https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.8.2505.1/linux_dxc_2025_07_14.x86_64.tar.gz -o /tmp/dxc.tar.gz
+          sudo tar -xzf /tmp/dxc.tar.gz -C /usr/local
+          dxc --version
+      - name: Cross-build RDNA VODKA
+        run: bash linux/build.sh
+      - name: Assemble portable payload
+        run: |
+          mkdir -p dist/vodka-linux/{linux,licenses,shader-replace}
+          cp target/x86_64-pc-windows-msvc/release/vodka.exe dist/vodka-linux/
+          cp LICENSE README.md CHANGELOG.md dist/vodka-linux/
+          cp crates/larp-gpu/d3d12ma/LICENSE.txt dist/vodka-linux/licenses/D3D12MA-LICENSE.txt
+          cp crates/larp-gpu/d3d12ma/NOTICES.txt dist/vodka-linux/licenses/D3D12MA-NOTICES.txt
+          cp crates/larp-ultrawide/CREDITS.txt dist/vodka-linux/licenses/VI-Ultrawide-CREDITS.txt
+          cp linux/{launcher.py,common.sh,run.sh,setup.sh,README.md} dist/vodka-linux/linux/
+          cp target/shader-replace/* dist/vodka-linux/shader-replace/
+          python3 -B linux/package.py dist/vodka-linux dist/vodka-linux-x86_64.tar.gz
+          sha256sum dist/vodka-linux-x86_64.tar.gz > dist/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vodka-rdna-linux-x86_64
+          path: |
+            dist/vodka-linux-x86_64.tar.gz
+            dist/SHA256SUMS.txt
