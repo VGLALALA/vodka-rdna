@@ -73,12 +73,12 @@ static OPUS_INLINE int verify_assumptions(const silk_encoder_state *psEncC)
 /* Intrinsics not defined on MSVC */
 #ifdef _MSC_VER
 #include <intrin.h>
-static inline int __builtin_sadd_overflow(opus_int32 a, opus_int32 b, opus_int32* res)
+static inline int silk_sadd_overflow(opus_int32 a, opus_int32 b, opus_int32* res)
 {
     *res = a+b;
     return (*res ^ a) & (*res ^ b) & 0x80000000;
 }
-static inline int __builtin_ctz(unsigned int x)
+static inline int silk_ctz(unsigned int x)
 {
     unsigned long res = 0;
     return _BitScanForward(&res, x) ? res : 32;
@@ -122,7 +122,7 @@ static OPUS_INLINE opus_int64 silk_sar_round_smulww(opus_int32 a, opus_int32 b, 
 static OPUS_INLINE opus_int32 silk_add_sat32(opus_int32 a, opus_int32 b)
 {
     opus_int32 sum;
-    if (__builtin_sadd_overflow(a, b, &sum))
+    if (silk_sadd_overflow(a, b, &sum))
     {
         return a >= 0 ? silk_int32_MAX : silk_int32_MIN;
     }
@@ -256,7 +256,7 @@ static OPUS_INLINE opus_int32 silk_index_of_first_equal_epi32(__m128i a, __m128i
 {
     unsigned int mask = _mm_movemask_epi8(_mm_cmpeq_epi32(a, b)) & 0x1111;
     silk_assert(mask != 0);
-    return __builtin_ctz(mask) >> 2;
+    return silk_ctz(mask) >> 2;
 }
 
 static __m128i silk_index_to_selector(opus_int32 index)
