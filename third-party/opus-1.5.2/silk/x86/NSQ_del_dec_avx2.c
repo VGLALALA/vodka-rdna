@@ -72,7 +72,7 @@ static OPUS_INLINE int verify_assumptions(const silk_encoder_state *psEncC)
 
 /* Intrinsics not defined on MSVC */
 #ifdef _MSC_VER
-#include <Intsafe.h>
+#include <intrin.h>
 static inline int __builtin_sadd_overflow(opus_int32 a, opus_int32 b, opus_int32* res)
 {
     *res = a+b;
@@ -80,7 +80,7 @@ static inline int __builtin_sadd_overflow(opus_int32 a, opus_int32 b, opus_int32
 }
 static inline int __builtin_ctz(unsigned int x)
 {
-    DWORD res = 0;
+    unsigned long res = 0;
     return _BitScanForward(&res, x) ? res : 32;
 }
 #endif
