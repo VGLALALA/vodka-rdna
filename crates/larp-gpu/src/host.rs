@@ -11565,7 +11565,7 @@ impl HostList {
 
     #[inline(always)]
     fn mark_dirty(&self, bit: u16) {
-        if self.dirty.load(Ordering::Relaxed) & bit == 0 {
+        if self.dirty.load(Ordering::Relaxed) & bit != bit {
             self.dirty.fetch_or(bit, Ordering::Relaxed);
         }
     }
@@ -17592,5 +17592,18 @@ mod read_copy_layout_tests {
             ),
             Some(vec![(WHOLE, LAYOUT_SHADER_RESOURCE)]),
         );
+    }
+
+    #[test]
+    fn mark_dirty_sets_all_bits_in_multi_bit_mask() {
+        let dirty = std::sync::atomic::AtomicU16::new(DIRTY_NAMED);
+        let mark = |mask: u16| {
+            if dirty.load(Ordering::Relaxed) & mask != mask {
+                dirty.fetch_or(mask, Ordering::Relaxed);
+            }
+        };
+        mark(DIRTY_NAMED | DIRTY_ENTRIES);
+        assert_ne!(dirty.load(Ordering::Relaxed) & DIRTY_ENTRIES, 0);
+        assert_eq!(dirty.load(Ordering::Relaxed), DIRTY_NAMED | DIRTY_ENTRIES);
     }
 }

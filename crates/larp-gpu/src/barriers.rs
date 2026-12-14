@@ -289,18 +289,14 @@ fn side_with(
                 (LAYOUT_COMMON, ACCESS_COMMON, with_copy(sync))
             }
         }
-        LAYOUT_SHADER_RESOURCE if !keep_srv => {
+        LAYOUT_SHADER_RESOURCE | LAYOUT_GENERIC_READ | LAYOUT_DIRECT_GENERIC_READ
+            if !(layout == LAYOUT_SHADER_RESOURCE && keep_srv) =>
+        {
+            let out_layout = if layout == LAYOUT_SHADER_RESOURCE { LAYOUT_GENERIC_READ } else { layout };
             if access != ACCESS_NO_ACCESS && access & ACCESS_SHADER_RESOURCE != 0 {
-                (LAYOUT_GENERIC_READ, access | ACCESS_COPY_SOURCE, with_copy(sync))
+                (out_layout, access | ACCESS_COPY_SOURCE, with_copy(sync))
             } else {
-                (LAYOUT_GENERIC_READ, access, sync)
-            }
-        }
-        LAYOUT_GENERIC_READ | LAYOUT_DIRECT_GENERIC_READ => {
-            if access != ACCESS_NO_ACCESS && access & ACCESS_SHADER_RESOURCE != 0 {
-                (layout, access | ACCESS_COPY_SOURCE, with_copy(sync))
-            } else {
-                (layout, access, sync)
+                (out_layout, access, sync)
             }
         }
         _ => (layout, access, sync),
@@ -536,6 +532,14 @@ pub(crate) fn read_first(texture: &ID3D12Resource, last: u32, depth: bool) -> Op
     Some(around(texture, [0, 0, 0, 0, 0, 0], layout, ACCESS_COPY_SOURCE))
 }
 
+/// Whether `(last, depth)` is a depth texture in `UNORDERED_ACCESS`, which the
+/// layer maps to `LAYOUT_COMMON` (already holding `ACCESS_COPY_SOURCE`).
+#[cfg(any(feature = "diagnostics", test))]
+#[inline]
+fn depth_uav_already_copy_source(last: u32, depth: bool) -> bool {
+    last == 0x8 && depth
+}
+
 /// Like [`read_first`], also bracketing subresource 0 from its exact in-list
 /// layout when `LARP_KEEP_SRV_LAYOUT=1` keeps it in a non-copy-source read
 /// layout.
@@ -554,7 +558,7 @@ pub(crate) fn read_first_in_list(
     if let Some(pair) = read_first(&texture.texture, last, depth) {
         return Some(Some(pair));
     }
-    if !keep_srv_layout() || texture.rest().is_some() {
+    if depth_uav_already_copy_source(last, depth) || !keep_srv_layout() || texture.rest().is_some() {
         return Some(None);
     }
     let layout = list.layout_for_first_subresource(texture)?;
@@ -2587,6 +2591,11 @@ mod copy_source_layout_tests {
         let copy_layout = resolve_subresource_layout(shape, LAYOUT_COMMON, entries, 0).unwrap();
         assert_eq!(copy_layout, LAYOUT_COPY_SOURCE);
         assert!(holds(copy_layout, ACCESS_COPY_SOURCE));
+
+        // Depth UNORDERED_ACCESS resolves to LAYOUT_COMMON which already holds COPY_SOURCE.
+        assert!(depth_uav_already_copy_source(0x8, true));
+        assert!(!depth_uav_already_copy_source(0x8, false));
+        assert!(!depth_uav_already_copy_source(0x40, true));
 
         // Out-of-bounds subresource returns None
         assert_eq!(resolve_subresource_layout(shape, LAYOUT_COMMON, entries, 12), None);
