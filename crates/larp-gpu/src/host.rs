@@ -11343,6 +11343,13 @@ impl Drop for HostList {
     }
 }
 
+#[inline(always)]
+fn set_dirty_bits(dirty: &std::sync::atomic::AtomicU16, bit: u16) {
+    if dirty.load(Ordering::Relaxed) & bit != bit {
+        dirty.fetch_or(bit, Ordering::Relaxed);
+    }
+}
+
 impl HostList {
     /// The timestamp heap and its read-back buffer (diagnostics, timing on).
     #[cfg(feature = "diagnostics")]
@@ -11565,9 +11572,7 @@ impl HostList {
 
     #[inline(always)]
     fn mark_dirty(&self, bit: u16) {
-        if self.dirty.load(Ordering::Relaxed) & bit != bit {
-            self.dirty.fetch_or(bit, Ordering::Relaxed);
-        }
+        set_dirty_bits(&self.dirty, bit);
     }
 
     #[inline(always)]
@@ -17597,12 +17602,7 @@ mod read_copy_layout_tests {
     #[test]
     fn mark_dirty_sets_all_bits_in_multi_bit_mask() {
         let dirty = std::sync::atomic::AtomicU16::new(DIRTY_NAMED);
-        let mark = |mask: u16| {
-            if dirty.load(Ordering::Relaxed) & mask != mask {
-                dirty.fetch_or(mask, Ordering::Relaxed);
-            }
-        };
-        mark(DIRTY_NAMED | DIRTY_ENTRIES);
+        set_dirty_bits(&dirty, DIRTY_NAMED | DIRTY_ENTRIES);
         assert_ne!(dirty.load(Ordering::Relaxed) & DIRTY_ENTRIES, 0);
         assert_eq!(dirty.load(Ordering::Relaxed), DIRTY_NAMED | DIRTY_ENTRIES);
     }
