@@ -33,14 +33,17 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y clang lld llvm
-          for tool in clang-cl llvm-lib lld-link; do
-            candidate=$(find /usr/bin -maxdepth 1 -type f -name "${tool}-[0-9]*" | sort -V | tail -n 1)
+          for tool in llvm-lib lld-link; do
+            candidate=$(find /usr/lib/llvm-*/bin /usr/bin -maxdepth 1 -type f -name "$tool" -o -name "${tool}-[0-9]*" 2>/dev/null | sort -V | tail -n 1)
             if [ -z "$candidate" ]; then
-              echo "Could not find versioned $tool from the Ubuntu LLVM packages" >&2
+              echo "Could not find $tool from the Ubuntu LLVM packages" >&2
               exit 1
             fi
             sudo ln -sf "$candidate" "/usr/local/bin/$tool"
           done
+          clang_path=$(find /usr/lib/llvm-*/bin /usr/bin -maxdepth 1 -type f -name clang -o -name 'clang-[0-9]*' 2>/dev/null | sort -V | tail -n 1)
+          test -n "$clang_path"
+          sudo ln -sf "$clang_path" /usr/local/bin/clang-cl
           cargo install cargo-xwin --locked
           curl -fsSL https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.8.2505.1/linux_dxc_2025_07_14.x86_64.tar.gz -o /tmp/dxc.tar.gz
           sudo tar -xzf /tmp/dxc.tar.gz -C /usr/local
