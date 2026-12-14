@@ -1,6 +1,9 @@
 name: Linux portable package
 
 on:
+  push:
+    branches:
+      - feat/linux-package-actions
   pull_request:
     paths:
       - "linux/**"
