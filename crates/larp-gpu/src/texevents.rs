@@ -1097,8 +1097,27 @@ impl Late {
 fn read_late(late: &Late, by_drain: bool) {
     {
         let mut state = late.state();
-        while by_drain && matches!(*state, Bytes::Reading) {
-            state = late.settled.wait(state).unwrap_or_else(|e| e.into_inner());
+        if by_drain && matches!(*state, Bytes::Reading) {
+            // The drain holds the submissions' lock: it waits for the worker in
+            // one-second beats the stall watcher sees, and says a long one.
+            let _noted = crate::stall::doing(crate::stall::Doing::TextureRead, late.address);
+            let began = std::time::Instant::now();
+            let mut said = false;
+            while matches!(*state, Bytes::Reading) {
+                state = late
+                    .settled
+                    .wait_timeout(state, std::time::Duration::from_secs(1))
+                    .unwrap_or_else(|e| e.into_inner())
+                    .0;
+                if !said && matches!(*state, Bytes::Reading) && began.elapsed() >= std::time::Duration::from_secs(2) {
+                    said = true;
+                    tracing::warn!(
+                        address = format_args!("{:#x}", late.address),
+                        "texture events: a drain still waits for a texture worker's read after 2 s (the driver making or \
+                         paging that texture)"
+                    );
+                }
+            }
         }
         if !matches!(*state, Bytes::Waiting) {
             return;
@@ -1236,6 +1255,30 @@ struct TexeventShard {
     more: std::sync::Condvar,
 }
 
+/// A worker's [`read_late`] that survives a panic in it. Without this the
+/// worker thread ended, its entry stayed `Reading`, and the next drain to
+/// need it (under the submissions' lock) waited forever, with every later
+/// texture of the shard. Now the entry goes back to `Waiting` (the drain
+/// reads it itself) and the worker takes the next.
+fn read_texture_kept(late: &Late) {
+    let read = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| read_late(late, false)));
+    if read.is_err() {
+        let mut state = late.state();
+        if matches!(*state, Bytes::Reading) {
+            *state = Bytes::Waiting;
+        }
+        drop(state);
+        late.settled.notify_all();
+        static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if !SAID.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            tracing::error!(
+                address = format_args!("{:#x}", late.address),
+                "texture events: a texture worker's read panicked; its drain reads that texture itself (said once)"
+            );
+        }
+    }
+}
+
 fn texevent_shard_worker(shard: Arc<TexeventShard>) {
     crate::host::frame_thread();
     loop {
@@ -1248,7 +1291,7 @@ fn texevent_shard_worker(shard: Arc<TexeventShard>) {
             q.pop_front()
         };
         if let Some(item) = next {
-            read_late(&item, false);
+            read_texture_kept(&item);
         }
     }
 }

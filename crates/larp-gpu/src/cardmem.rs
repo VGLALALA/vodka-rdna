@@ -43,7 +43,7 @@
 //! line ([`line`]).
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
 use crate::hostmem::Pool;
@@ -328,6 +328,16 @@ impl Pressure {
     /// At level 0, with no lowering behind it.
     const NEW: Pressure = Pressure { level: 0, hot: 0, calm: 0, bounces: 0, since_lower: u32::MAX };
 
+    /// A texture waited past a heartbeat for the driver to page it in
+    /// (`crate::residency`): the card is past its budget now, whatever its
+    /// last figures said. The next [`step`](Self::step) under pressure
+    /// raises at once instead of after [`RAISE_FRAMES`].
+    pub(crate) fn paging_stalled(&mut self) {
+        if self.level < MOST_PRESSURE {
+            self.hot = self.hot.max(RAISE_FRAMES - 1);
+        }
+    }
+
     /// Steps by one frame's figures; the new level if it changed.
     pub(crate) fn step(&mut self, s: Sample) -> Option<u32> {
         self.since_lower = self.since_lower.saturating_add(1);
@@ -378,6 +388,16 @@ static PRESSURE_LEVEL: AtomicU64 = AtomicU64::new(0);
 static PRESSURE_FRAME: AtomicU64 = AtomicU64::new(u64::MAX);
 /// The pressure and the refusal count at its last step.
 static PRESSURE: Mutex<(Pressure, u64)> = Mutex::new((Pressure::NEW, 0));
+/// [`crate::residency::paging_stalls`] at the last step.
+static PAGING_SEEN: AtomicU64 = AtomicU64::new(0);
+/// A paging stall was seen: the next trim of idle card heaps
+/// (`crate::heaps::trim_idle_card_spare`) lets every empty one go at once.
+static URGENT_TRIM: AtomicBool = AtomicBool::new(false);
+
+/// Whether a paging stall asked for an urgent trim since the last call.
+pub(crate) fn take_urgent_trim() -> bool {
+    URGENT_TRIM.swap(false, Relaxed)
+}
 
 /// Steps the pressure once for the title's frame `frame`; called as the
 /// frame begins (`crate::frame`). A second call for the same frame does
@@ -393,9 +413,18 @@ pub(crate) fn pressure_tick(frame: u64) {
     let (p, seen) = &mut *g;
     let refused = refused_total.saturating_sub(*seen);
     *seen = refused_total;
+    // Paging waits since the last step (`crate::residency`): shed VRAM now,
+    // here, where no lock is held, and not in the wait (under the descriptor
+    // heap's lock, and the submissions').
+    let stalls = crate::residency::paging_stalls();
+    let paging_stalled = stalls > PAGING_SEEN.swap(stalls, Relaxed);
+    if paging_stalled {
+        p.paging_stalled();
+        URGENT_TRIM.store(true, Relaxed);
+    }
     let card = figures();
-    let card_over = card.is_some_and(|f| f.used > f.target());
-    let card_over_budget = card.is_some_and(|f| f.used > f.budget);
+    let card_over = paging_stalled || card.is_some_and(|f| f.used > f.target());
+    let card_over_budget = paging_stalled || card.is_some_and(|f| f.used > f.budget);
     let pool_milli = if budget == 0 { 0 } else { (u128::from(used) * 1000 / u128::from(budget)) as u64 };
     if frame % SUMMARY_FRAMES == 0 {
         summary(p.level, used, budget, refused);
@@ -773,6 +802,22 @@ mod tests {
         // The card past its target presses as refusals do.
         let mut q = Pressure::default();
         assert_eq!(run(&mut q, Sample { refused: 0, pool_milli: 500, card_over: true, card_over_budget: false }, RAISE_FRAMES), [1]);
+    }
+
+    #[test]
+    fn a_paging_stall_raises_the_pressure_at_once() {
+        // As `pressure_tick` steps it: a stall counts as over the budget.
+        const STALLED: Sample = Sample { refused: 0, pool_milli: 500, card_over: true, card_over_budget: true };
+        let mut p = Pressure::default();
+        p.paging_stalled();
+        assert_eq!(run(&mut p, STALLED, 1), [1], "the first frame after the stall, not the eighth");
+        // Each later stall raises again at once, up to the most.
+        for level in 2..=MOST_PRESSURE {
+            p.paging_stalled();
+            assert_eq!(run(&mut p, STALLED, 1), [level]);
+        }
+        p.paging_stalled();
+        assert!(run(&mut p, STALLED, 1).is_empty(), "held at the most");
     }
 
     #[test]
