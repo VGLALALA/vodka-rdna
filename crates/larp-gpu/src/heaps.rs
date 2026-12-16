@@ -513,8 +513,10 @@ fn spare_idle(empty_since: Option<u64>, now: u64) -> bool {
 pub(crate) fn trim_idle_card_spare() {
     // A texture waited for the driver's paging (`crate::cardmem`
     // `take_urgent_trim`): every empty card heap goes now, not after 1 s.
-    let urgent = crate::cardmem::take_urgent_trim();
+    // (taken only with figures: without them the request waits for a sweep
+    // that has some)
     let Some(f) = crate::cardmem::figures() else { return };
+    let urgent = crate::cardmem::take_urgent_trim();
     let over_budget = urgent || f.used > f.budget;
     if !over_budget && (!crate::cardmem::tight_budget() || f.used < f.target()) {
         return;

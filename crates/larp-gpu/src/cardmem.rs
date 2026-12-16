@@ -399,6 +399,15 @@ pub(crate) fn take_urgent_trim() -> bool {
     URGENT_TRIM.swap(false, Relaxed)
 }
 
+/// Whether a new paging stall sheds VRAM now: the switch on
+/// (`LARP_PAGING_SHED`) and the card at or past its target. A paging wait
+/// past one beat also happens on a card with room (a burst of new textures
+/// on a loading screen); there it changes nothing, since lowering back
+/// takes hundreds of frames and the heaps let go would be made again.
+fn sheds_for_stall(new_stall: bool, on: bool, card: Option<Figures>) -> bool {
+    new_stall && on && card.is_some_and(|f| f.used >= f.target())
+}
+
 /// Steps the pressure once for the title's frame `frame`; called as the
 /// frame begins (`crate::frame`). A second call for the same frame does
 /// nothing.
@@ -417,12 +426,13 @@ pub(crate) fn pressure_tick(frame: u64) {
     // here, where no lock is held, and not in the wait (under the descriptor
     // heap's lock, and the submissions').
     let stalls = crate::residency::paging_stalls();
-    let paging_stalled = stalls > PAGING_SEEN.swap(stalls, Relaxed);
+    let new_stall = stalls > PAGING_SEEN.swap(stalls, Relaxed);
+    let card = figures();
+    let paging_stalled = sheds_for_stall(new_stall, crate::perf_flags::paging_shed(), card);
     if paging_stalled {
         p.paging_stalled();
         URGENT_TRIM.store(true, Relaxed);
     }
-    let card = figures();
     let card_over = paging_stalled || card.is_some_and(|f| f.used > f.target());
     let card_over_budget = paging_stalled || card.is_some_and(|f| f.used > f.budget);
     let pool_milli = if budget == 0 { 0 } else { (u128::from(used) * 1000 / u128::from(budget)) as u64 };
@@ -802,6 +812,18 @@ mod tests {
         // The card past its target presses as refusals do.
         let mut q = Pressure::default();
         assert_eq!(run(&mut q, Sample { refused: 0, pool_milli: 500, card_over: true, card_over_budget: false }, RAISE_FRAMES), [1]);
+    }
+
+    #[test]
+    fn a_paging_stall_sheds_only_with_the_switch_on_and_the_card_at_its_target() {
+        let card = |used: u64| Some(Figures { budget: 8 << 30, system: 8 << 30, used });
+        let target = card(0).unwrap().target();
+        assert!(sheds_for_stall(true, true, card(target)));
+        assert!(sheds_for_stall(true, true, card(8 << 30)));
+        assert!(!sheds_for_stall(true, true, card(target - 1)), "a card with room");
+        assert!(!sheds_for_stall(true, false, card(8 << 30)), "LARP_PAGING_SHED=0");
+        assert!(!sheds_for_stall(false, true, card(8 << 30)), "no new stall");
+        assert!(!sheds_for_stall(true, true, None), "no figures");
     }
 
     #[test]

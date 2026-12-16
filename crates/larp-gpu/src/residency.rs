@@ -298,7 +298,8 @@ fn beat_wait(done: impl Fn() -> bool, mut sleep: impl FnMut(), elapsed: impl Fn(
 
 /// This thread's auto-reset event for paging waits, made once and kept:
 /// closing one with a signal still due could signal a handle reused for
-/// something else.
+/// something else. One handle per thread that ever waits here, left open:
+/// those are the long-lived submit, recording and texture threads.
 fn beat_event() -> Option<HANDLE> {
     thread_local! {
         static EVENT: Option<HANDLE> =
