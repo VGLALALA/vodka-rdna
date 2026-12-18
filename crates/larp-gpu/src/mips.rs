@@ -1294,7 +1294,8 @@ fn make_early(hosted: Arc<Hosted>) {
         hosted.early_dealt_with();
         return;
     }
-    if crate::texevents::early_undrained().0 >= EARLY_MOST {
+    let pending = crate::texevents::early_undrained().0;
+    if pending >= EARLY_MOST && !burst_room(pending, hosted.desc()) {
         add(EARLY_HELD_BACK, 1);
         hosted.not_given_early();
         return;
@@ -1312,6 +1313,64 @@ fn make_early(hosted: Arc<Hosted>) {
 }
 
 const EARLY_MOST: u64 = 512;
+
+// Keep the input queue bounded. Only the single maker may use spare room
+// beyond the normal undrained count, and only for small 2D textures.
+fn burst_room(pending: u64, desc: &D3D12_RESOURCE_DESC) -> bool {
+    static ENABLE: OnceLock<bool> = OnceLock::new();
+    if !*ENABLE.get_or_init(|| std::env::var("LARP_MIP_BURST").as_deref() == Ok("1"))
+        || pending >= EARLY_MOST * 4 || !small_mip(desc)
+    {
+        return false;
+    }
+    // Same DXGI sample and growth since the sample as the heap allocator.
+    pending < early_ceiling(crate::cardmem::growth_room())
+}
+
+fn small_mip(d: &D3D12_RESOURCE_DESC) -> bool {
+    d.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D && d.DepthOrArraySize == 1
+        && d.SampleDesc.Count == 1 && (1..=256).contains(&d.Width) && (1..=256).contains(&d.Height)
+}
+
+fn early_ceiling(room: Option<u64>) -> u64 {
+    // Leave 256 MiB below the target, then allow one more per 512 KiB.
+    EARLY_MOST + (room.unwrap_or(0).saturating_sub(256 << 20) >> 19).min(3 * EARLY_MOST)
+}
+
+#[cfg(test)]
+mod burst_tests {
+    use super::*;
+
+    #[test]
+    fn maker_uses_only_surplus_after_growth_and_admitted_copies() {
+        let reserve = 256 << 20;
+        assert_eq!(early_ceiling(None), 512);
+        assert_eq!(early_ceiling(Some(reserve - (1 << 19))), 512);
+        assert_eq!(early_ceiling(Some(reserve)), 512);
+        assert_eq!(early_ceiling(Some(reserve + (1 << 19) - 1)), 512);
+        assert_eq!(early_ceiling(Some(reserve + (1 << 19))), 513);
+        assert_eq!(early_ceiling(Some(400 << 20)), 800);
+        assert_eq!(early_ceiling(Some(u64::MAX)), 2048);
+    }
+
+    #[test]
+    fn extra_slots_are_only_for_small_single_sample_images() {
+        let mut d = D3D12_RESOURCE_DESC {
+            Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D, Width: 256, Height: 128,
+            DepthOrArraySize: 1, ..Default::default()
+        };
+        d.SampleDesc.Count = 1;
+        assert!(small_mip(&d));
+        d.Width = 257;
+        assert!(!small_mip(&d));
+        d.Width = 64;
+        d.DepthOrArraySize = 6;
+        assert!(!small_mip(&d));
+        d.DepthOrArraySize = 1;
+        d.SampleDesc.Count = 4;
+        assert!(!small_mip(&d));
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Given {
