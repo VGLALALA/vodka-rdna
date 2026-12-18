@@ -616,6 +616,14 @@ impl Update {
         if let Err(e) = commit(&self.dir, number, &self.name, display.unwrap_or(""), &blobs) {
             return io_error(&self.dir, &e);
         }
+        // Snapmatic photos are part of the save: export the blobs this update
+        // wrote, now that the save is committed (not before it could still
+        // fail or be discarded).
+        for (name, source) in &blobs {
+            if let Source::Data(data) = source {
+                save_snapmatic(name, data);
+            }
+        }
         // The old version is garbage now; a crash here leaves it for later.
         if let Some(old) = &current {
             let _ = std::fs::remove_dir_all(&old.dir);
@@ -656,6 +664,20 @@ fn snapmatic_names_are_the_full_photo_and_its_thumbnail() {
     assert!(!is_snapmatic("GA411"));
     assert!(!is_snapmatic("GA811"));
     assert!(!is_snapmatic("checkpoint"));
+}
+
+#[cfg(test)]
+#[test]
+fn a_photo_path_does_not_overwrite_an_existing_file() {
+    let unique = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let root = std::env::temp_dir().join(format!("larp-snapmatic-{}-{unique}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let first = photo_path(&root, "GA411_0001").unwrap();
+    assert_eq!(first.file_name().unwrap(), "GA411_0001.jpg");
+    std::fs::write(&first, b"x").unwrap();
+    let second = photo_path(&root, "GA411_0001").unwrap();
+    assert_eq!(second.file_name().unwrap(), "GA411_0001_1.jpg");
+    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[cfg(test)]
@@ -1164,14 +1186,39 @@ fn is_snapmatic(name: &str) -> bool {
     name.starts_with("GA411_") || name.starts_with("GA811_")
 }
 
+/// A photo file that does not overwrite an existing one: `<base>.jpg`, then
+/// `<base>_1.jpg`, `<base>_2.jpg`, and so on until a free name, reserved with
+/// an exclusive create so two titles racing for the same photo each get their
+/// own. `None` if no free name can be created.
+fn photo_path(folder: &Path, name: &str) -> Option<PathBuf> {
+    // `file_name` percent-encodes to ASCII; cap it so the suffix and `.jpg`
+    // stay within NTFS's 255-character component limit.
+    let base: String = file_name(name).chars().take(200).collect();
+    for n in 0.. {
+        let candidate = if n == 0 {
+            format!("{base}.jpg")
+        } else {
+            format!("{base}_{n}.jpg")
+        };
+        let path = folder.join(candidate);
+        match std::fs::File::create_new(&path) {
+            Ok(_) => return Some(path),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(_) => return None,
+        }
+    }
+    unreachable!("every photo file name is taken")
+}
+
 /// Copies a Snapmatic photo blob to `Pictures\VODKA Snapmatic`, next to the
-/// normal save. The bytes are the title's already-encoded JPEG; anything
-/// that is not one is skipped, so a wrong guess here is a no-op.
+/// normal save, once the save it belongs to is committed. The bytes are the
+/// title's already-encoded JPEG; anything that is not one is skipped, so a
+/// wrong guess here is a no-op.
 fn save_snapmatic(name: &str, data: &[u8]) {
     if !is_snapmatic(name) {
         return;
     }
-    if data.len() < 2 || data[0] != 0xFF || data[1] != 0xD8 {
+    if !data.starts_with(&[0xFF, 0xD8]) {
         tracing::warn!(name, "snapmatic: skipped; not a JPEG");
         return;
     }
@@ -1179,7 +1226,10 @@ fn save_snapmatic(name: &str, data: &[u8]) {
         tracing::warn!(name, "snapmatic: not saved; no pictures folder");
         return;
     };
-    let path = folder.join(format!("{}.jpg", file_name(name)));
+    let Some(path) = photo_path(&folder, name) else {
+        tracing::warn!(name, "snapmatic: not saved; no free file name");
+        return;
+    };
     match std::fs::write(&path, data) {
         Ok(()) => tracing::info!(path = %path.display(), "snapmatic: photo saved"),
         Err(e) => tracing::warn!(name, %e, "snapmatic: not saved"),
@@ -1209,9 +1259,6 @@ extern "system" fn write_blob(
         // SAFETY: the title passes `size` bytes.
         unsafe { std::slice::from_raw_parts(data, size) }.to_vec()
     };
-    if size > 0 {
-        save_snapmatic(&name, &data);
-    }
     update.changes.push((name, Some(data)));
     S_OK
 }
