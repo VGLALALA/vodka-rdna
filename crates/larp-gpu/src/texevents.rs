@@ -308,6 +308,21 @@ pub(crate) fn handle_shape(key: &[u32; 14], first: u32) -> Option<Arc<Shape>> {
     shape(key, first, true)
 }
 
+/// A read-only view of the coarser levels of a completed mip handle.
+/// Keep the requested level floor, but index the donor's physical resource.
+/// Only the mip store uses these shapes, never the placed-texture upload path.
+pub(crate) fn tail_shape(key: &[u32; 14], first: u32) -> Option<Arc<Shape>> {
+    let source = handle_shape(key, first.checked_sub(1)?)?;
+    let mut view = make_shape(key, first, true)?;
+    if view.held != first || source.held + 1 != first || first >= source.base + source.levels {
+        return None;
+    }
+    view.base = source.base;
+    view.levels = source.levels;
+    view.desc = source.desc;
+    Some(Arc::new(view))
+}
+
 /// Several textures' runs at one address as one list: sorted, joined where
 /// they meet.
 fn union(mut all: Vec<(u64, u64)>) -> Vec<(u64, u64)> {
@@ -5649,6 +5664,22 @@ mod slots_showing_batch_tests {
 mod filled_tests {
     use super::shown_from_levels;
     use super::{NEVER_READ, NONE_THERE};
+
+    #[test]
+    fn subset_view_hides_the_donors_finest_level() {
+        for (start, count, expected_first, expected_count) in [
+            (0, 9, 1, 7), (2, 3, 1, 3), (4, 2, 3, 2), (2, u32::MAX, 1, u32::MAX),
+        ] {
+            let mut view = [0; 10];
+            view[1] = 4;
+            view[4] = start;
+            view[5] = count;
+            view[7] = 3.0f32.to_bits();
+            assert!(super::from_level(&mut view, 1, 2, 8));
+            assert_eq!((view[4], view[5]), (expected_first, expected_count));
+            assert_eq!(f32::from_bits(view[7]), 2.0);
+        }
+    }
 
     #[test]
     fn views_start_at_the_first_level_with_bytes() {

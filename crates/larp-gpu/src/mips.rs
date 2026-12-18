@@ -700,6 +700,24 @@ fn record_in(slots: &mut [Slot], handle: u64) -> Result<&mut Record, usize> {
 fn open_change(store: &mut Store, r: &mut Record, first: u32, new: (u32, u32)) {
     let shape = crate::texevents::handle_shape(&r.key, first);
     let name = r.range.content.filter(|_| !r.range.cpu_read).map(|c| Name { path: c.path, index: c.index, first });
+    // Exact matches always win. On a whole-range miss, an immutable,
+    // already submitted texture can supply its tail without another upload.
+    // Charge and release the donor's real name, never create an alias entry.
+    let (mut shape, mut name) = (shape, name);
+    if let Some(request) = name
+        && let Some(s) = &shape
+        && tail_enabled()
+        && !kept_check()
+        && r.next_change == 0
+        && r.range.kind == Kind::Whole
+        && !r.range.shifted
+        && first > 0 && first < s.layout().desc.mips
+        && !store.by_name.contains_key(&request)
+        && let Some((donor, view)) = store.tail(request, &r.key)
+    {
+        name = Some(donor);
+        shape = Some(view);
+    }
     let found = match (&shape, name) {
         (Some(_), Some(name)) => store.find(name, &r.key, r.range.texinfo),
         _ => None,
@@ -1763,7 +1781,7 @@ fn complete(store: &mut Store, handle: u64, r: &mut Record, c: Change) {
     if c.found {
         let Some(name) = c.name else { return };
         // The texture it shows already: the change's hold is let go.
-        if r.shown.as_ref().is_some_and(|(_, _, h)| Arc::ptr_eq(h, &hosted)) {
+        if r.shown.as_ref().is_some_and(|(first, _, h)| *first == c.first && Arc::ptr_eq(h, &hosted)) {
             store.release(name, &hosted);
             return;
         }
@@ -1841,7 +1859,7 @@ fn complete(store: &mut Store, handle: u64, r: &mut Record, c: Change) {
     exchange(handle, r, c.first, shape.clone(), hosted.clone(), ops);
     let hashes = kept_check().then(|| Arc::new(hashes));
     let indexed = match c.name {
-        Some(name) if whole => store.enter(name, r.key, &hosted, hashes.clone()).then_some(name),
+        Some(name) if whole => store.enter(name, r.key, &hosted, hashes.clone(), kept.is_empty()).then_some(name),
         _ => None,
     };
     if let (Some(old_name), Some((_, _, old))) = (r.shown_name, &r.shown) {
@@ -1922,6 +1940,11 @@ struct Stored {
     /// Times it was brought back from the kept side (at most
     /// [`MAX_REUSE_DOUBLINGS`]): each doubles its unseen grace.
     reuses: u8,
+    /// A copy from a previous texture can be skipped if its creation failed.
+    /// Only a whole direct upload is eligible to satisfy a different name.
+    direct_upload: bool,
+    /// Full resource bytes charged once until the last user lets go.
+    tail_charge: u64,
     /// With [`kept_check`]: its pieces' hashes.
     hashes: Option<Arc<Hashes>>,
 }
@@ -1943,13 +1966,56 @@ struct Store {
     /// Bytes dropped that the system may count still: submissions started
     /// and the frame at the drop, the bytes.
     going: VecDeque<(u64, u64, u64)>,
+    tail_bytes: u64,
     /// The frame of the last look at the card's memory ([`Store::trim`]).
     looked: Option<u64>,
     /// The kept-side ceiling at that look (zero without a budget).
     limit: u64,
 }
 
+fn tail_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("LARP_MIP_TAIL").as_deref() == Ok("1"))
+}
+
+fn tail_fits(limit: u64, pinned: u64, charge: u64, room: Option<u64>) -> bool {
+    room.is_some_and(|free| free >= 256 << 20)
+        && charge <= ((limit / 4).min(128 << 20)).saturating_sub(pinned)
+}
+
+fn can_lend_tail(d: &D3D12_RESOURCE_DESC, direct_upload: bool) -> bool {
+    direct_upload && d.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D
+        && d.DepthOrArraySize == 1 && d.MipLevels >= 2 && single_plane_subresources(d).is_some()
+}
+
 impl Store {
+    /// Called under the store lock, immediately before find(). Reuse a direct
+    /// upload only. A successful drain alone cannot establish that a previous
+    /// texture existed when its retained levels were supposed to be copied.
+    fn tail(&mut self, request: Name, key: &[u32; 14]) -> Option<(Name, Arc<Shape>)> {
+        let donor = Name { first: request.first.checked_sub(1)?, ..request };
+        let s = self.by_name.get_mut(&donor)?;
+        let d = s.hosted.desc();
+        if s.key != *key || !s.hosted.ready() || !s.hosted.settled() || !can_lend_tail(d, s.direct_upload) {
+            return None;
+        }
+        let bytes = s.hosted.bytes().filter(|b| *b != 0)?;
+        let cost = if s.tail_charge == 0 { bytes } else { 0 };
+        if !tail_fits(self.limit, self.tail_bytes, cost, crate::cardmem::growth_room()) {
+            return None;
+        }
+        let shape = crate::texevents::tail_shape(key, request.first)?;
+        let (base, held) = shape.levels();
+        if base > donor.first || held != request.first
+            || u32::from(d.MipLevels) != shape.layout().desc.mips.checked_sub(base)?
+        {
+            return None;
+        }
+        self.tail_bytes += cost;
+        s.tail_charge = bytes;
+        Some((donor, shape))
+    }
+
     /// The texture of `name` for a change of a handle of description `key`
     /// (texinfo `texinfo`, for the premise), now one of its users, with its
     /// hashes; none: not on the card (counted).
@@ -1990,7 +2056,14 @@ impl Store {
     /// handle its user, unless a texture of the name has users already (it
     /// was read again while another was on its way: shown, not indexed). A
     /// kept one of the name is dropped for it.
-    fn enter(&mut self, name: Name, key: [u32; 14], hosted: &Arc<Hosted>, hashes: Option<Arc<Hashes>>) -> bool {
+    fn enter(
+        &mut self,
+        name: Name,
+        key: [u32; 14],
+        hosted: &Arc<Hosted>,
+        hashes: Option<Arc<Hashes>>,
+        direct_upload: bool,
+    ) -> bool {
         if let Some(s) = self.by_name.get(&name) {
             if s.users > 0 {
                 add(NOT_INDEXED, 1);
@@ -2014,6 +2087,8 @@ impl Store {
                 tier: TIER_FINE,
                 deadline: None,
                 reuses: 0,
+                direct_upload,
+                tail_charge: 0,
                 hashes,
             },
         );
@@ -2029,6 +2104,7 @@ impl Store {
         if s.users > 0 {
             return;
         }
+        self.tail_bytes = self.tail_bytes.saturating_sub(std::mem::take(&mut s.tail_charge));
         let Some(bytes) = s.hosted.bytes() else {
             self.by_name.remove(&name);
             return;
@@ -3773,6 +3849,39 @@ pub(crate) fn line(frames: f64) {
 
 #[cfg(test)]
 mod kept_limit_tests {
+    #[test]
+    fn only_a_direct_single_plane_upload_can_supply_a_missing_tail() {
+        use windows::Win32::Graphics::{Direct3D12::*, Dxgi::Common::*};
+        let mut d = D3D12_RESOURCE_DESC {
+            Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D, Width: 256, Height: 256,
+            MipLevels: 9, DepthOrArraySize: 1, Format: DXGI_FORMAT_BC1_UNORM,
+            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 }, ..Default::default()
+        };
+        assert!(super::can_lend_tail(&d, true));
+        // A missing source may have left these levels unwritten even after drain.
+        assert!(!super::can_lend_tail(&d, false));
+        d.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
+        assert!(!super::can_lend_tail(&d, true));
+        d.Format = DXGI_FORMAT_BC1_UNORM;
+        d.DepthOrArraySize = 2;
+        assert!(!super::can_lend_tail(&d, true));
+        d.DepthOrArraySize = 1;
+        d.SampleDesc.Count = 4;
+        assert!(!super::can_lend_tail(&d, true));
+    }
+
+    #[test]
+    fn tail_obeys_both_budget_and_pinning_limits() {
+        use super::tail_fits;
+        let free = Some(256 << 20);
+        assert!(!tail_fits(768 << 20, 0, 1, None));
+        assert!(tail_fits(768 << 20, 127 << 20, 1 << 20, free));
+        assert!(!tail_fits(768 << 20, 128 << 20, 1, free));
+        assert!(tail_fits(768 << 20, 128 << 20, 0, free));
+        assert!(!tail_fits(128 << 20, 32 << 20, 1, free));
+        assert!(!tail_fits(768 << 20, 0, 1, Some((256 << 20) - 1)));
+    }
+
     use super::{compaction_pressure, kept_limit};
 
     #[test]
