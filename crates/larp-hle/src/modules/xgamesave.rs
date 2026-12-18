@@ -650,6 +650,16 @@ fn a_bad_newer_version_does_not_displace_the_last_complete_save() {
 
 #[cfg(test)]
 #[test]
+fn snapmatic_names_are_the_full_photo_and_its_thumbnail() {
+    assert!(is_snapmatic("GA411_0001"));
+    assert!(is_snapmatic("GA811_thumb"));
+    assert!(!is_snapmatic("GA411"));
+    assert!(!is_snapmatic("GA811"));
+    assert!(!is_snapmatic("checkpoint"));
+}
+
+#[cfg(test)]
+#[test]
 fn queued_submits_own_their_data_and_precede_reads_and_deletes() {
     use xasync::{E_PENDING, XAsyncGetStatus};
 
@@ -1147,6 +1157,35 @@ extern "system" fn close_update(_: This, update: *mut Update) {
     take(update);
 }
 
+/// Whether `name` is a Snapmatic photo blob: the title's full JPEG
+/// (`GA411_`) or its cropped thumbnail (`GA811_`), as named by the
+/// maintainer's copyback notes.
+fn is_snapmatic(name: &str) -> bool {
+    name.starts_with("GA411_") || name.starts_with("GA811_")
+}
+
+/// Copies a Snapmatic photo blob to `Pictures\VODKA Snapmatic`, next to the
+/// normal save. The bytes are the title's already-encoded JPEG; anything
+/// that is not one is skipped, so a wrong guess here is a no-op.
+fn save_snapmatic(name: &str, data: &[u8]) {
+    if !is_snapmatic(name) {
+        return;
+    }
+    if data.len() < 2 || data[0] != 0xFF || data[1] != 0xD8 {
+        tracing::warn!(name, "snapmatic: skipped; not a JPEG");
+        return;
+    }
+    let Some(folder) = super::display::snapmatic_folder() else {
+        tracing::warn!(name, "snapmatic: not saved; no pictures folder");
+        return;
+    };
+    let path = folder.join(format!("{}.jpg", file_name(name)));
+    match std::fs::write(&path, data) {
+        Ok(()) => tracing::info!(path = %path.display(), "snapmatic: photo saved"),
+        Err(e) => tracing::warn!(name, %e, "snapmatic: not saved"),
+    }
+}
+
 extern "system" fn write_blob(
     _: This,
     update: *mut Update,
@@ -1170,6 +1209,9 @@ extern "system" fn write_blob(
         // SAFETY: the title passes `size` bytes.
         unsafe { std::slice::from_raw_parts(data, size) }.to_vec()
     };
+    if size > 0 {
+        save_snapmatic(&name, &data);
+    }
     update.changes.push((name, Some(data)));
     S_OK
 }
