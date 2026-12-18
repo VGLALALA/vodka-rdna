@@ -256,6 +256,9 @@ pub(crate) fn hash_amd_settings(hash: &mut blake3::Hasher) {
         // RDNA 2 needs per-lane descriptor indices in one additional program,
         // even if a kill-policy override makes both generations look identical.
         hash.update(&[u8::from(larp_shader::emit::host_is_rdna2())]);
+        // Under Wine compute programs widen their split joins, on AMD's Windows driver
+        // not (`split_join`), whatever the kill policy's key says.
+        hash.update(&[u8::from(larp_shader::emit::host_is_wine())]);
         if let Some(value) = larp_shader::emit::kills_go_on_key() {
             hash.update(b"LARP_KILLS_GO_ON=");
             hash.update(value.as_bytes());

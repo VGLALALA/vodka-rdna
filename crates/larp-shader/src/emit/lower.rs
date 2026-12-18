@@ -10287,11 +10287,13 @@ impl<'a> Lower<'a> {
         // Not on an AMD host: AMD's D3D12 shader compiler (`amdxc64.dll`) crashes or faults on
         // the widened form (RX 9070 XT, `larp-amd` #348 / PR #419); keeping the handle
         // non-uniform per lane avoids both compiler crashes and world-entry device removals.
+        // Under Wine (vkd3d-proton on RADV) that compiler is not used: the handle is widened
+        // there as up to v1.3.2 (#103; as `AMD_UNSAFE_KILLS_GO_ON`, #87).
         let widenable = matches!(self.x.native.io, StageIo::Cs(cs) if cs.threads.iter().product::<u32>() <= wave)
             && !(self.x.native.wave64 && host_uses_wave32())
             && !LANE_PAIRS.get()
             && !LOCAL_WAVES.get()
-            && !host_is_amd()
+            && !(host_is_amd() && !host_is_wine())
             && self.whole_blocks().is_some();
         if !widenable || SPLIT_JOINS.get() {
             return Some(true);
