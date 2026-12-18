@@ -52,7 +52,7 @@ const RECORD: usize = 32;
 /// Variables of these names change nothing a blob's name follows from:
 /// runtime knobs, logging, UI/presentation toggles, stall and crash
 /// diagnostics, and this switch itself.
-const RUNTIME_ONLY: [&str; 71] = [
+const RUNTIME_ONLY: &[&str] = &[
     "LARP_FG_PACING",
     "LARP_KEEP_SRV_LAYOUT",
     "LARP_UPLOAD_ARENA_SHARED",
@@ -60,6 +60,7 @@ const RUNTIME_ONLY: [&str; 71] = [
     "LARP_HEAP_GROW_ONE",
     "LARP_UPLOAD_HEAP_RETAIN",
     "LARP_TRIM_LIST_BUFFERS",
+    "LARP_SLOT_PACE",
     "LARP_GROW_COUNTS_COPIES",
     "LARP_ASYNC_RESIDENT",
     "LARP_MIPS_READ_POOL",
@@ -719,8 +720,12 @@ mod tests {
             assert!(affects_blobs(OsStr::new(input)), "{input} is left out of the identity");
             assert!(!RUNTIME_ONLY.contains(&input), "{input} is listed as runtime-only");
         }
-        for knob in RUNTIME_ONLY {
+        for &knob in RUNTIME_ONLY {
             assert!(!affects_blobs(OsStr::new(knob)), "{knob}");
+            for value in ["0", "1"] {
+                let env = std::iter::once((OsString::from(knob), OsString::from(value)));
+                assert!(blob_env(env).is_empty(), "{knob}={value}");
+            }
         }
     }
 
