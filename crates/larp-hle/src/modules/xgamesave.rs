@@ -672,10 +672,11 @@ fn a_photo_path_does_not_overwrite_an_existing_file() {
     let unique = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
     let root = std::env::temp_dir().join(format!("larp-snapmatic-{}-{unique}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
-    let first = photo_path(&root, "GA411_0001").unwrap();
+    let (first, mut file) = photo_path(&root, "GA411_0001").unwrap();
     assert_eq!(first.file_name().unwrap(), "GA411_0001.jpg");
-    std::fs::write(&first, b"x").unwrap();
-    let second = photo_path(&root, "GA411_0001").unwrap();
+    file.write_all(b"x").unwrap();
+    drop(file);
+    let (second, _) = photo_path(&root, "GA411_0001").unwrap();
     assert_eq!(second.file_name().unwrap(), "GA411_0001_1.jpg");
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -1186,14 +1187,21 @@ fn is_snapmatic(name: &str) -> bool {
     name.starts_with("GA411_") || name.starts_with("GA811_")
 }
 
+/// The base of a Snapmatic photo's file name, before the `.jpg` extension
+/// and any `_N` suffix added for duplicates. `file_name` percent-encodes to
+/// ASCII; capped so the suffix and `.jpg` stay within NTFS's 255-character
+/// component limit.
+fn photo_base(name: &str) -> String {
+    file_name(name).chars().take(200).collect()
+}
+
 /// A photo file that does not overwrite an existing one: `<base>.jpg`, then
 /// `<base>_1.jpg`, `<base>_2.jpg`, and so on until a free name, reserved with
 /// an exclusive create so two titles racing for the same photo each get their
-/// own. `None` if no free name can be created.
-fn photo_path(folder: &Path, name: &str) -> Option<PathBuf> {
-    // `file_name` percent-encodes to ASCII; cap it so the suffix and `.jpg`
-    // stay within NTFS's 255-character component limit.
-    let base: String = file_name(name).chars().take(200).collect();
+/// own. Returns the empty file, still open, for the caller to write. `None`
+/// if no free name can be created.
+fn photo_path(folder: &Path, name: &str) -> Option<(PathBuf, std::fs::File)> {
+    let base = photo_base(name);
     for n in 0.. {
         let candidate = if n == 0 {
             format!("{base}.jpg")
@@ -1202,7 +1210,7 @@ fn photo_path(folder: &Path, name: &str) -> Option<PathBuf> {
         };
         let path = folder.join(candidate);
         match std::fs::File::create_new(&path) {
-            Ok(_) => return Some(path),
+            Ok(file) => return Some((path, file)),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(_) => return None,
         }
@@ -1210,11 +1218,32 @@ fn photo_path(folder: &Path, name: &str) -> Option<PathBuf> {
     unreachable!("every photo file name is taken")
 }
 
+/// The photo named `base` already in `folder` with exactly `data`, if so.
+/// Compares the size first, then the bytes, so an unchanged photo is not
+/// written again.
+fn same_photo(folder: &Path, base: &str, data: &[u8]) -> Option<PathBuf> {
+    let path = folder.join(format!("{base}.jpg"));
+    let Ok(meta) = std::fs::metadata(&path) else {
+        return None;
+    };
+    if !meta.is_file() || meta.len() != data.len() as u64 {
+        return None;
+    }
+    std::fs::read(&path)
+        .ok()
+        .filter(|existing| existing == data)
+        .map(|_| path)
+}
+
 /// Copies a Snapmatic photo blob to `Pictures\VODKA Snapmatic`, next to the
 /// normal save, once the save it belongs to is committed. The bytes are the
 /// title's already-encoded JPEG; anything that is not one is skipped, so a
-/// wrong guess here is a no-op.
+/// wrong guess here is a no-op. Set `LARP_SNAPMATIC_EXPORT=0` to turn the
+/// export off.
 fn save_snapmatic(name: &str, data: &[u8]) {
+    if !snapmatic_export() {
+        return;
+    }
     if !is_snapmatic(name) {
         return;
     }
@@ -1226,14 +1255,21 @@ fn save_snapmatic(name: &str, data: &[u8]) {
         tracing::warn!(name, "snapmatic: not saved; no pictures folder");
         return;
     };
-    let Some(path) = photo_path(&folder, name) else {
+    let base = photo_base(name);
+    if let Some(path) = same_photo(&folder, &base, data) {
+        tracing::info!(path = %path.display(), "snapmatic: photo already saved; identical file kept");
+        return;
+    }
+    let Some((path, mut file)) = photo_path(&folder, name) else {
         tracing::warn!(name, "snapmatic: not saved; no free file name");
         return;
     };
-    match std::fs::write(&path, data) {
-        Ok(()) => tracing::info!(path = %path.display(), "snapmatic: photo saved"),
-        Err(e) => tracing::warn!(name, %e, "snapmatic: not saved"),
+    if let Err(e) = file.write_all(data) {
+        let _ = std::fs::remove_file(&path);
+        tracing::warn!(name, %e, "snapmatic: not saved");
+        return;
     }
+    tracing::info!(path = %path.display(), "snapmatic: photo saved");
 }
 
 extern "system" fn write_blob(
@@ -1309,6 +1345,15 @@ fn async_gamesave() -> bool {
     *ENABLED.get_or_init(|| {
         larp_loader::set_before_detach(drain_on_exit);
         larp_core::switch::word("LARP_ASYNC_GAMESAVE", &["0", "off", "false", "no"]).is_none()
+    })
+}
+
+/// Snapmatic photos are exported by default; `LARP_SNAPMATIC_EXPORT=0`
+/// (or `off`, `false`, `no`) turns the export off.
+fn snapmatic_export() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        larp_core::switch::word("LARP_SNAPMATIC_EXPORT", &["0", "off", "false", "no"]).is_none()
     })
 }
 
