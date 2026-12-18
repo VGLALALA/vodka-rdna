@@ -438,6 +438,11 @@ function isDriverBlocked(): boolean {
   return Boolean(hardware && hardware.vendorId === 0x1002 && !hardware.amdDriverOk)
 }
 
+// The AMD driver version could not be read: launching stays allowed, with a warning (#245).
+function isDriverUnverified(): boolean {
+  return Boolean(hardware && hardware.vendorId === 0x1002 && hardware.amdDriverOk && hardware.amdDriverUnverified)
+}
+
 function maxUnlockedRank(): number {
   const id = hardware?.maxPreset ?? 'low'
   return presets.find(p => p.id === id)?.rank ?? 0
@@ -464,6 +469,28 @@ function formatTierRequirement(tier: TierSpec): string {
 }
 
 function renderDriverBlockedBanner(): string {
+  if (isDriverUnverified() && hardware) {
+    return `
+    <div class="driver-block-banner" role="status">
+      <div class="driver-block-copy">
+        <div class="driver-block-title">
+          <span class="dot warn"></span>
+          <strong>${esc(t('AMD Driver Version Unknown'))}</strong>
+        </div>
+        <p class="driver-block-desc">${esc(
+          t(
+            'Could not read your AMD Adrenalin driver version. Launching is allowed, but Adrenalin {0} or newer is recommended; update if the game crashes or hangs.',
+            hardware.minAmdDriver,
+          ),
+        )}</p>
+      </div>
+      <div class="driver-block-actions">
+        <button type="button" class="btn sm" data-action="open-link" data-link="amd-driver">
+          ${icons.download}<span>${esc(t('Get Latest AMD Driver'))}</span>
+        </button>
+      </div>
+    </div>`
+  }
   if (!isDriverBlocked() || !hardware) return ''
   const detected = hardware.amdDriver ? `Adrenalin ${hardware.amdDriver}` : t('Unknown')
   return `

@@ -13,6 +13,8 @@ pub struct Hardware {
     pub ram_bytes: Option<u64>,
     pub amd_driver: Option<String>,
     pub amd_driver_ok: bool,
+    /// An AMD card whose driver version could not be read: launching is allowed with a warning.
+    pub amd_driver_unverified: bool,
     pub min_amd_driver: &'static str,
     pub max_preset: &'static str,
     pub logical_cores: usize,
@@ -251,12 +253,15 @@ pub fn detect() -> Hardware {
         None
     };
     let amd_driver_ok = if vendor_id == Some(0x1002) {
-        amd_driver
-            .as_deref()
-            .is_some_and(presets::amd_driver_meets_minimum)
+        presets::amd_driver_allows_launch(amd_driver.as_deref())
     } else {
         true
     };
+    let amd_driver_unverified = vendor_id == Some(0x1002)
+        && amd_driver
+            .as_deref()
+            .and_then(presets::parse_amd_driver_version)
+            .is_none();
     let vram_gb = vram_bytes.unwrap_or(0) as f64 / (1u64 << 30) as f64;
     let ram_gb = ram_bytes.unwrap_or(0) as f64 / (1u64 << 30) as f64;
     let max_preset = presets::max_unlocked_tier(vram_gb, ram_gb).id();
@@ -269,6 +274,7 @@ pub fn detect() -> Hardware {
         ram_bytes,
         amd_driver,
         amd_driver_ok,
+        amd_driver_unverified,
         min_amd_driver: MIN_AMD_DRIVER_STR,
         max_preset,
         logical_cores: std::thread::available_parallelism().map_or(1, usize::from),
@@ -287,6 +293,7 @@ pub fn detect() -> Hardware {
         ram_bytes: None,
         amd_driver: None,
         amd_driver_ok: true,
+        amd_driver_unverified: false,
         min_amd_driver: MIN_AMD_DRIVER_STR,
         max_preset: presets::Tier::Low.id(),
         logical_cores: std::thread::available_parallelism().map_or(1, usize::from),

@@ -188,6 +188,7 @@ export interface Hardware {
   ramBytes: number | null
   amdDriver: string | null
   amdDriverOk: boolean
+  amdDriverUnverified: boolean
   minAmdDriver: string
   maxPreset: string
   logicalCores: number

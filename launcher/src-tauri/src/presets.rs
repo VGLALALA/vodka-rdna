@@ -248,6 +248,14 @@ pub fn amd_driver_meets_minimum(raw: &str) -> bool {
     parse_amd_driver_version(raw).is_some_and(|ver| ver >= MIN_AMD_DRIVER)
 }
 
+/// Whether the AMD driver lets Play and shader builds start: only a version that was read and is
+/// older than [`MIN_AMD_DRIVER`] blocks. A version that cannot be read or parsed does not; the
+/// launcher warns about it instead (#245).
+pub fn amd_driver_allows_launch(raw: Option<&str>) -> bool {
+    raw.and_then(parse_amd_driver_version)
+        .is_none_or(|ver| ver >= MIN_AMD_DRIVER)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -289,6 +297,18 @@ mod tests {
         assert!(!amd_driver_meets_minimum("26.10.2"));
         assert!(!amd_driver_meets_minimum("25.12.1"));
         assert!(!amd_driver_meets_minimum(""));
+    }
+
+    #[test]
+    fn unknown_amd_driver_does_not_block_launch() {
+        assert!(amd_driver_allows_launch(Some("26.11.2")));
+        assert!(amd_driver_allows_launch(Some("27.1.1")));
+        assert!(!amd_driver_allows_launch(Some("26.11.1")));
+        assert!(!amd_driver_allows_launch(Some("25.12.1")));
+        // Not read, or not a version: warned about, not blocked.
+        assert!(amd_driver_allows_launch(None));
+        assert!(amd_driver_allows_launch(Some("")));
+        assert!(amd_driver_allows_launch(Some("unknown")));
     }
 
     #[test]

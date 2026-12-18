@@ -415,7 +415,11 @@ fn check_driver(facts: &Facts) -> Option<Check> {
     if facts.vendor == 0x1002 {
         let title = "AMD Adrenalin driver";
         let min = crate::presets::MIN_AMD_DRIVER_STR;
-        return Some(match facts.amd_driver.as_deref() {
+        let read = facts
+            .amd_driver
+            .as_deref()
+            .filter(|ver| crate::presets::parse_amd_driver_version(ver).is_some());
+        return Some(match read {
             Some(ver) if crate::presets::amd_driver_meets_minimum(ver) => {
                 Check::new("driver", title, Status::Ok, format!("Adrenalin {ver} (meets required {min}+)."))
             }
@@ -429,8 +433,8 @@ fn check_driver(facts: &Facts) -> Option<Check> {
             None => Check::new(
                 "driver",
                 title,
-                Status::Bad,
-                format!("Could not verify AMD Adrenalin driver version (required: {min}+). Install the latest AMD Adrenalin driver to launch the game."),
+                Status::Warn,
+                format!("Could not read the AMD Adrenalin driver version (recommended: {min}+). Launching is not blocked; if the game crashes or hangs, install the latest AMD Adrenalin driver."),
             )
             .fix("Get latest AMD driver", false, false),
         });
