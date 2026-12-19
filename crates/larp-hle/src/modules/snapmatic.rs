@@ -5,8 +5,11 @@
 //! `GA4xx_<id>` (and its thumbnail `GA8xx_<id>`) straight into persistent
 //! local storage, in its own `ASAV` wrapper: a header, one JPEG, zeros, and
 //! `JEND`. `files.rs` calls [`written`] when the title opens such a file
-//! for writing; a detached thread waits for the file to be complete, cuts
-//! the JPEG out and writes it, so the title's thread never waits for it.
+//! for writing and remembers the handle; once the title has closed that
+//! handle (or renamed a file into place) a detached thread reads the file
+//! once, with every share mode, cuts the JPEG out and writes it. The live
+//! file is never polled: that could make the title's own opens fail with a
+//! sharing violation. Only paths `files.rs` redirects to the host are seen.
 //! `LARP_SNAPMATIC_EXPORT=0` turns the export off.
 
 use std::ffi::OsString;
@@ -14,23 +17,23 @@ use std::io::Write as _;
 use std::os::windows::ffi::OsStringExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::Duration;
 
 /// Photos being exported now, so a title opening one file twice is not
 /// exported twice at once.
 static BUSY: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
-/// How long to wait for the title to finish writing a photo, in steps.
-const WAIT_STEPS: u32 = 80;
-const WAIT_STEP: Duration = Duration::from_millis(250);
+/// Write handles the title holds on photo files, as (handle, host path).
+static OPEN: Mutex<Vec<(usize, PathBuf)>> = Mutex::new(Vec::new());
 
 /// Exported by default; `LARP_SNAPMATIC_EXPORT=0` (or `off`, `false`, `no`)
 /// turns it off.
 fn enabled() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ENABLED.get_or_init(|| {
-        larp_core::switch::word("LARP_SNAPMATIC_EXPORT", &["0", "off", "false", "no"]).is_none()
-    })
+    *ENABLED.get_or_init(|| is_on(std::env::var_os("LARP_SNAPMATIC_EXPORT").as_deref()))
+}
+
+fn is_on(value: Option<&std::ffi::OsStr>) -> bool {
+    larp_core::switch::word_in("LARP_SNAPMATIC_EXPORT", value, &["0", "off", "false", "no"]).is_none()
 }
 
 /// Whether `name` is a full photo file: `GA4`, two digits, `_`, the id.
@@ -74,11 +77,21 @@ fn photo_path(folder: &Path, name: &str) -> Option<(PathBuf, std::fs::File)> {
     unreachable!("every photo file name is taken")
 }
 
-/// Whether `<name>.jpg` is already in `folder` with exactly `jpeg`.
+/// Whether `<name>.jpg` or any `<name>_N.jpg` in `folder` is exactly `jpeg`.
 fn already_saved(folder: &Path, name: &str, jpeg: &[u8]) -> bool {
-    let path = folder.join(format!("{name}.jpg"));
-    std::fs::metadata(&path).is_ok_and(|m| m.len() == jpeg.len() as u64)
-        && std::fs::read(&path).is_ok_and(|existing| existing == jpeg)
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return false;
+    };
+    entries.flatten().any(|e| {
+        let file = e.file_name();
+        let file = file.to_string_lossy();
+        let same_name = file.strip_prefix(name).and_then(|r| r.strip_suffix(".jpg")).is_some_and(|mid| {
+            mid.is_empty() || mid.strip_prefix('_').is_some_and(|n| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit()))
+        });
+        same_name
+            && e.metadata().is_ok_and(|m| m.len() == jpeg.len() as u64)
+            && std::fs::read(e.path()).is_ok_and(|existing| existing == jpeg)
+    })
 }
 
 /// Writes `jpeg` to `folder`: an identical file already there is kept, a
@@ -100,41 +113,71 @@ fn save_to(folder: &Path, name: &str, jpeg: &[u8]) {
     tracing::info!(path = %path.display(), bytes = jpeg.len(), "snapmatic: photo saved");
 }
 
-/// Waits for the photo file at `path` to be complete, then exports it.
+/// Reads the closed photo file once, with every share mode so the title is
+/// never blocked, and exports it. A file that is not finished is left.
 fn export(path: &Path, name: &str) {
-    let mut seen = String::from("not read yet");
-    for _ in 0..WAIT_STEPS {
-        match std::fs::read(path) {
-            Ok(data) => {
-                if let Some(jpeg) = extract(&data) {
-                    let Some(folder) = super::display::snapmatic_folder() else {
-                        tracing::warn!(name, "snapmatic: not saved; no pictures folder");
-                        return;
-                    };
-                    save_to(&folder, name, jpeg);
-                    return;
-                }
-                seen = format!("{} bytes, not a finished photo file yet", data.len());
-            }
-            Err(e) => seen = format!("cannot read it: {e}"),
-        }
-        std::thread::sleep(WAIT_STEP);
+    use std::io::Read as _;
+    use std::os::windows::fs::OpenOptionsExt as _;
+    let mut data = Vec::new();
+    let read = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0x7) // FILE_SHARE_READ | WRITE | DELETE
+        .open(path)
+        .and_then(|mut f| f.read_to_end(&mut data));
+    if let Err(e) = read {
+        tracing::warn!(name, %e, "snapmatic: not saved; cannot read the closed file");
+        return;
     }
-    tracing::warn!(name, %seen, "snapmatic: not saved; the file never became a finished photo");
-}
-
-/// The title opened `host_path` (a host path, NUL-terminated or not) for
-/// writing. A photo file starts an export on a detached thread.
-pub(super) fn written(host_path: &[u16]) {
-    let wide = host_path.strip_suffix(&[0]).unwrap_or(host_path);
-    let path = PathBuf::from(OsString::from_wide(wide));
-    let Some(name) = path.file_name().and_then(|n| n.to_str()).filter(|n| is_photo(n)) else {
+    let Some(jpeg) = extract(&data) else {
+        tracing::info!(name, bytes = data.len(), "snapmatic: closed file is not a finished photo yet; left");
         return;
     };
-    if !enabled() {
+    let Some(folder) = super::display::snapmatic_folder() else {
+        tracing::warn!(name, "snapmatic: not saved; no pictures folder");
         return;
+    };
+    save_to(&folder, name, jpeg);
+}
+
+/// The photo name of `host_path` (NUL-terminated or not), when the export
+/// is on and it is a photo file.
+fn photo(host_path: &[u16]) -> Option<PathBuf> {
+    let wide = host_path.strip_suffix(&[0]).unwrap_or(host_path);
+    let path = PathBuf::from(OsString::from_wide(wide));
+    path.file_name().and_then(|n| n.to_str()).is_some_and(is_photo).then_some(path).filter(|_| enabled())
+}
+
+/// The title opened `host_path` for writing and got `handle`.
+pub(super) fn opened(handle: usize, host_path: &[u16]) {
+    if let Some(path) = photo(host_path) {
+        OPEN.lock().unwrap_or_else(|e| e.into_inner()).push((handle, path));
     }
-    let name = name.to_owned();
+}
+
+/// The title closed `handle` (already closed on the host).
+pub(super) fn closed(handle: usize) {
+    let path = {
+        let mut open = OPEN.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(i) = open.iter().position(|(h, _)| *h == handle) else {
+            return;
+        };
+        open.swap_remove(i).1
+    };
+    finished(path);
+}
+
+/// A file was renamed to `host_path`: complete, if it is a photo file.
+pub(super) fn renamed(host_path: &[u16]) {
+    if let Some(path) = photo(host_path) {
+        finished(path);
+    }
+}
+
+/// Exports the photo file at `path` on a detached thread.
+fn finished(path: PathBuf) {
+    let Some(name) = path.file_name().and_then(|n| n.to_str()).map(str::to_owned) else {
+        return;
+    };
     {
         let mut busy = BUSY.lock().unwrap_or_else(|e| e.into_inner());
         if busy.contains(&path) {
@@ -142,7 +185,7 @@ pub(super) fn written(host_path: &[u16]) {
         }
         busy.push(path.clone());
     }
-    tracing::info!(path = %path.display(), "snapmatic: the title is writing a photo file; exporting it once finished");
+    tracing::info!(path = %path.display(), "snapmatic: the title closed a photo file; exporting it");
     let job = path.clone();
     let spawned = std::thread::Builder::new().name("snapmatic-export".into()).spawn(move || {
         export(&job, &name);
@@ -208,9 +251,33 @@ fn an_identical_photo_is_not_written_twice_and_a_new_one_is_not_overwritten() {
 }
 
 #[test]
+fn a_photo_saved_under_a_suffix_is_not_saved_again() {
+    let folder = temp_folder("suffix");
+    let photo = [0xFF, 0xD8, 0xFF, 0xE0, 1, 0xFF, 0xD9];
+    let other = [0xFF, 0xD8, 0xFF, 0xE0, 2, 0xFF, 0xD9];
+    save_to(&folder, "GA412_1", &photo);
+    save_to(&folder, "GA412_1", &other); // -> GA412_1_1.jpg
+    save_to(&folder, "GA412_1", &other); // same as the suffixed one: kept
+    save_to(&folder, "GA412_12", &photo); // another id, its own file
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 3);
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn only_a_closed_photo_handle_starts_an_export() {
+    // Not a tracked handle: nothing happens.
+    closed(0xDEAD);
+    assert!(BUSY.lock().unwrap().is_empty());
+    let mut open = OPEN.lock().unwrap();
+    assert!(open.is_empty());
+    open.clear();
+}
+
+#[test]
 fn the_export_switch_turns_the_export_off() {
-    // SAFETY: the only test that reads LARP_SNAPMATIC_EXPORT, and no other
-    // thread asks for it, so the cached answer is ours.
-    unsafe { std::env::set_var("LARP_SNAPMATIC_EXPORT", "0") };
-    assert!(!enabled());
+    use std::ffi::OsStr;
+    assert!(is_on(None));
+    assert!(is_on(Some(OsStr::new(""))));
+    assert!(!is_on(Some(OsStr::new("0"))));
+    assert!(!is_on(Some(OsStr::new("Off"))));
 }

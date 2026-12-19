@@ -276,15 +276,27 @@ pub extern "system" fn CreateFileW(
     file
 }
 
-/// Hands a host path the title opened for writing to the Snapmatic export,
-/// which only acts on a photo file.
+/// Tells the Snapmatic export about a host path the title opened for
+/// writing (only paths redirected to the host are seen); it acts on photo
+/// files only, once the title closes the handle.
 fn opened_for_write(access: u32, file: Handle, host: Option<&[u16]>) {
-    const WRITE: u32 = 0x4000_0000 | 0x1000_0000 | 0x2; // GENERIC_WRITE, GENERIC_ALL, FILE_WRITE_DATA
+    // GENERIC_WRITE, GENERIC_ALL, MAXIMUM_ALLOWED, FILE_WRITE_DATA, FILE_APPEND_DATA
+    const WRITE: u32 = 0x4000_0000 | 0x1000_0000 | 0x0200_0000 | 0x2 | 0x4;
     if access & WRITE != 0 && file as isize != -1 {
         if let Some(host) = host {
-            super::snapmatic::written(host);
+            super::snapmatic::opened(file as usize, host);
         }
     }
+}
+
+/// The title's `CloseHandle`: closes on the host, then lets the Snapmatic
+/// export read a photo file the title is done writing.
+pub extern "system" fn CloseHandle(handle: Handle) -> i32 {
+    let closed = host!("kernel32.dll", "CloseHandle": extern "system" fn(Handle) -> i32)(handle);
+    if closed != 0 {
+        super::snapmatic::closed(handle as usize);
+    }
+    closed
 }
 
 pub extern "system" fn CreateFileA(
@@ -492,7 +504,7 @@ pub extern "system" fn MoveFileExW(from: *const u16, to: *const u16, flags: u32)
     // A file written under another name and renamed into place is complete.
     if moved != 0 {
         if let Some(host) = to.1.as_deref() {
-            super::snapmatic::written(host);
+            super::snapmatic::renamed(host);
         }
     }
     moved
@@ -819,6 +831,7 @@ pub(crate) fn module() -> HleModule {
             hle_export!(FindFirstFileW),
             hle_export!(FindFirstFileExW),
             hle_export!(MoveFileExW),
+            hle_export!(CloseHandle),
             hle_export!(SetCurrentDirectoryA),
             hle_export!(_wfopen),
             hle_export!(_wfopen_s),
