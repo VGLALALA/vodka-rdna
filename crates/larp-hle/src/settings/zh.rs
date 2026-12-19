@@ -81,7 +81,7 @@ pub(super) fn setting(key: &str) -> Option<(&'static str, &'static str)> {
         ),
         "fsr_version" => (
             "FSR 版本",
-            "FSR 超分时使用的 AMD FSR 版本：FSR 4 或 FSR 3.1。默认 RX 9000 (RDNA 4) 使用 FSR 4，其余显卡使用 FSR 3.1。",
+            "FSR 超分时使用的 AMD FSR 版本：FSR 4 或 FSR 3.1。默认 RX 9000 (RDNA 4) 和 RX 7000 (RDNA 3) 使用 FSR 4，其余显卡使用 FSR 3.1。",
         ),
         "neural_rendering" => (
             "神经渲染 (DLSS 5)",

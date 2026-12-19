@@ -48,7 +48,7 @@ pub enum Target {
     /// 0 AMD RCAS (default), 1 AMD CAS.
     Sharpener,
     /// The FSR upscaler version (`larp_gpu::fsr::ask_version`): 4 or 3.1;
-    /// by default FSR 4 on an RX 9000 card (RDNA 4), else FSR 3.1.
+    /// by default FSR 4 on an RX 9000 or RX 7000 card (RDNA 4 or 3), else FSR 3.1.
     FsrVersion,
     /// DLSS Ray Reconstruction: 0 off, 1 on.
     RayReconstruction,
@@ -105,7 +105,7 @@ impl Target {
             Target::NeuralRenderingScale => Some("100%"),
             Target::NeuralReuse => Some("off"),
             Target::Sharpener => Some("rcas"),
-            Target::FsrVersion => Some("4 on RX 9000 cards, else 3.1"),
+            Target::FsrVersion => Some("4 on RX 9000 and RX 7000 cards, else 3.1"),
             Target::Reflex => Some("on"),
             Target::AntiLag => Some("on"),
             Target::FrameWarp => Some("off"),
@@ -517,7 +517,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "fsr_version",
         page: Page::Picture,
         label: "FSR version",
-        about: "Which AMD FSR upscaler runs while FSR upscales: FSR 4 or FSR 3.1. By default FSR 4 on RX 9000 cards (RDNA 4), else FSR 3.1.",
+        about: "Which AMD FSR upscaler runs while FSR upscales: FSR 4 or FSR 3.1. By default FSR 4 on RX 9000 and RX 7000 cards (RDNA 4 and 3), else FSR 3.1.",
         target: Target::FsrVersion,
         choices: &[c("4", 4.0), c("3.1", 3.1)],
         when: When::Reset,

@@ -1912,6 +1912,13 @@ fn create() -> windows::core::Result<Host> {
                 .and_then(|a| a.GetDesc1().ok())
                 .is_some_and(|d| larp_shader::emit::rdna4_device(d.DeviceId));
         larp_shader::emit::set_host_rdna4(rdna4);
+        // An RX 7000 card (RDNA 3): FSR 4 is its default upscaler version, as on RDNA 4.
+        let rdna3 = amd
+            && adapter
+                .as_ref()
+                .and_then(|a| a.GetDesc1().ok())
+                .is_some_and(|d| crate::fsr::rdna3_device(d.DeviceId));
+        crate::fsr::set_host_rdna3(rdna3);
         // Under Wine (vkd3d-proton) the programs listed for AMD's Windows driver keep every
         // lane going on past their kills (`LARP_KILLS_GO_ON`).
         let wine = on_wine();

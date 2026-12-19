@@ -6,8 +6,8 @@
 //! the backend description, the command list and the resources.
 //!
 //! The upscaler version is pinned by [`ask_version`] (`fsr_version`), by
-//! default FSR 4 on an RX 9000 card (RDNA 4) and FSR 3.1 on an older AMD
-//! card; on another vendor's card the runtime picks the newest it offers.
+//! default FSR 4 on an RX 9000 or RX 7000 card (RDNA 4 or 3) and FSR 3.1 on
+//! an older AMD card; on another vendor's card the runtime picks the newest it offers.
 //! [`version`] says which runs.
 //!
 //! AMD's documents ask that every input be readable by a compute shader
@@ -235,14 +235,43 @@ pub fn ask_version(major: Option<u32>) {
     );
 }
 
-/// The default FSR version on this host: FSR 4 on an RX 9000 card (RDNA
-/// 4), FSR 3.1 on an older AMD card (the runtime offers FSR 4 there too,
-/// but it is made for RDNA 4); `None` (the newest the runtime offers) on
-/// another vendor's card.
+/// Whether the host GPU is an RX 7000 card (RDNA 3), set once the host
+/// device is made ([`set_host_rdna3`]).
+static HOST_RDNA3: AtomicBool = AtomicBool::new(false);
+
+/// Tells this module whether the host GPU is an RDNA 3 card ([`rdna3_device`]):
+/// FSR 4 is its default ([`default_major`]).
+pub fn set_host_rdna3(on: bool) {
+    HOST_RDNA3.store(on, Relaxed);
+}
+
+/// Whether the PCI device id `device` of an AMD (`0x1002`) adapter is an RDNA 3 card (RX 7000
+/// and Radeon PRO W7000, discrete): Navi 31 (`0x7440`-`0x745F`, RX 7900 XTX/XT/GRE `0x744C`),
+/// Navi 32 (`0x7460`-`0x747F`, RX 7800 XT / 7700 XT `0x747E`), Navi 33 (`0x7480`-`0x749F`,
+/// RX 7600 `0x7480`) and the RX 7600M XT (`0x73F0`, a Navi 33 inside Navi 23's range).
+/// The RDNA 3 graphics of APUs (Phoenix, Hawk Point, Strix) are not counted.
+pub fn rdna3_device(device: u32) -> bool {
+    matches!(device, 0x73F0 | 0x7440..=0x749F)
+}
+
+/// The default FSR version on this host: FSR 4 on an RX 9000 (RDNA 4) or
+/// RX 7000 (RDNA 3) card, FSR 3.1 on an older AMD card; `None` (the newest
+/// the runtime offers) on another vendor's card. AMD released FSR 4.1 for
+/// RDNA 3 with Adrenalin 26.6.2 (June 2026); for RDNA 2 it is announced, not
+/// released, and an RX 6750 GRE showed grainy shadows and dark water with it.
 fn default_major() -> Option<u32> {
-    if larp_shader::emit::host_is_rdna4() {
+    default_major_for(
+        larp_shader::emit::host_is_amd(),
+        HOST_RDNA3.load(Relaxed),
+        larp_shader::emit::host_is_rdna4(),
+    )
+}
+
+/// [`default_major`] of a host by its vendor and generation.
+fn default_major_for(amd: bool, rdna3: bool, rdna4: bool) -> Option<u32> {
+    if rdna4 || rdna3 {
         Some(4)
-    } else if larp_shader::emit::host_is_amd() {
+    } else if amd {
         Some(3)
     } else {
         None
@@ -605,6 +634,28 @@ mod tests {
         assert_eq!(pick_version(&offered(), 3).map(|v| v.1).as_deref(), Some("3.1.10"));
         assert_eq!(pick_version(&offered()[1..3], 4), None, "no FSR 4 offered");
         assert_eq!(pick_version(&[(3, "2.3.4".to_owned())], 3), None, "FSR 2 is not 3.1");
+    }
+
+    #[test]
+    fn fsr_4_is_the_default_on_rdna_3_and_4_and_3_1_on_older_amd_cards() {
+        assert_eq!(default_major_for(true, false, true), Some(4), "RX 9000");
+        assert_eq!(default_major_for(true, true, false), Some(4), "RX 7000");
+        assert_eq!(default_major_for(true, false, false), Some(3), "RX 6000 and older");
+        assert_eq!(default_major_for(false, false, false), None, "another vendor: the newest");
+    }
+
+    #[test]
+    fn rdna3_cards_are_told_by_device_id() {
+        // RX 7900 XTX/XT/GRE, PRO W7900, W7800 (Navi 31); RX 7800 XT / 7700 XT (Navi 32);
+        // RX 7600 / 7600 XT, 7600M (Navi 33); RX 7600M XT; the ends of the ranges.
+        for rdna3 in [0x744C, 0x7448, 0x745E, 0x747E, 0x7480, 0x7483, 0x73F0, 0x7440, 0x749F] {
+            assert!(rdna3_device(rdna3), "{rdna3:#06x}");
+        }
+        // RX 6800 XT, 6600, 6500 XT (RDNA 2), RX 5700 XT (RDNA 1), RX 9070 XT, 9060 XT
+        // (RDNA 4), Phoenix's graphics; the ids just outside the range.
+        for other in [0x73BF, 0x73FF, 0x743F, 0x731F, 0x7550, 0x7590, 0x15BF, 0x74A0] {
+            assert!(!rdna3_device(other), "{other:#06x}");
+        }
     }
 
     #[test]
