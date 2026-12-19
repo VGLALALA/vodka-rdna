@@ -58,6 +58,117 @@ fn extract(data: &[u8]) -> Option<&[u8]> {
     data.get(start..end).filter(|jpeg| jpeg.len() > 3)
 }
 
+/// The columns of a `w`-wide, `h`-high gray image worth keeping: the game
+/// pads a photo with a blurred copy of itself, so the photo's edge is a
+/// full-height step in a column of otherwise smooth padding. Looks for the
+/// strongest horizontal step in each half; a side is trimmed only if the
+/// padding outside it is smooth and the step towards the picture is sharp.
+/// Returns `first..end`, or `None` when nothing should be cut (no padding
+/// found, or less than 30 % of the width would stay).
+fn sharp_columns(gray: &[u8], w: usize, h: usize) -> Option<std::ops::Range<usize>> {
+    if w < 16 || h == 0 || gray.len() < w * h {
+        return None;
+    }
+    // energy[x]: mean |gray(x+1) - gray(x)| down the column.
+    let energy: Vec<f64> = (0..w - 1)
+        .map(|x| (0..h).map(|y| (i32::from(gray[y * w + x + 1]) - i32::from(gray[y * w + x])).unsigned_abs() as f64).sum::<f64>() / h as f64)
+        .collect();
+    let mean = |r: std::ops::Range<usize>| if r.is_empty() { 0.0 } else { energy[r.clone()].iter().sum::<f64>() / r.len() as f64 };
+    let peak = |r: std::ops::Range<usize>| r.max_by(|&a, &b| energy[a].total_cmp(&energy[b]));
+    let inside = mean(0..w - 1);
+    // A step counts when it is sharp, stands well above the padding it
+    // borders, and the padding is smooth next to the picture's average.
+    let sharp = |step: usize, padding: std::ops::Range<usize>| {
+        let outside = mean(padding.clone());
+        padding.len() >= 8 && energy[step] >= 8.0 && energy[step] >= 10.0 * outside.max(0.5) && outside <= 0.25 * inside
+    };
+    let mut first = 0;
+    let mut end = w;
+    if let Some(l) = peak(0..w / 2).filter(|&l| sharp(l, 0..l)) {
+        first = l + 1;
+    }
+    if let Some(r) = peak(w / 2..w - 1).filter(|&r| sharp(r, r + 1..w - 1)) {
+        end = r + 1;
+    }
+    ((first, end) != (0, w) && (end - first) * 10 >= w * 3).then_some(first..end)
+}
+
+/// Re-encodes `jpeg` without its blurred side padding through WIC. `None`
+/// when there is nothing to cut or anything fails: the caller then keeps
+/// the original.
+fn crop_padding(jpeg: &[u8]) -> Option<Vec<u8>> {
+    use windows::Win32::Graphics::Imaging::*;
+    use windows::Win32::System::Com::*;
+    // SAFETY: COM on this export thread of ours, balanced below; every
+    // buffer is sized from the sizes WIC reports.
+    unsafe {
+        let init = CoInitializeEx(None, COINIT_MULTITHREADED).is_ok();
+        let out = (|| -> windows::core::Result<Option<(Vec<u8>, usize, usize, usize)>> {
+            let factory: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
+            let stream = factory.CreateStream()?;
+            stream.InitializeFromMemory(jpeg)?;
+            let decoder = factory.CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnDemand)?;
+            let frame = decoder.GetFrame(0)?;
+            let bgr = factory.CreateFormatConverter()?;
+            bgr.Initialize(&frame, &GUID_WICPixelFormat24bppBGR, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom)?;
+            let (mut w, mut h) = (0, 0);
+            bgr.GetSize(&mut w, &mut h)?;
+            let (w, h) = (w as usize, h as usize);
+            let stride = w * 3;
+            let mut pixels = vec![0u8; stride * h];
+            bgr.CopyPixels(std::ptr::null(), stride as u32, &mut pixels)?;
+            let gray: Vec<u8> = pixels.chunks_exact(3).map(|p| ((u32::from(p[0]) * 29 + u32::from(p[1]) * 150 + u32::from(p[2]) * 77) >> 8) as u8).collect();
+            let Some(keep) = sharp_columns(&gray, w, h) else {
+                return Ok(None);
+            };
+            let (cw, first) = (keep.len(), keep.start);
+            let cstride = cw * 3;
+            let mut cropped = Vec::with_capacity(cstride * h);
+            for row in pixels.chunks_exact(stride) {
+                cropped.extend_from_slice(&row[first * 3..(first + cw) * 3]);
+            }
+            let memory = windows::Win32::System::Com::StructuredStorage::CreateStreamOnHGlobal(Default::default(), true)?;
+            let encoder = factory.CreateEncoder(&GUID_ContainerFormatJpeg, std::ptr::null())?;
+            encoder.Initialize(&memory, WICBitmapEncoderNoCache)?;
+            let (mut target, mut options) = (None, None);
+            encoder.CreateNewFrame(&mut target, &mut options)?;
+            let target = target.ok_or_else(windows::core::Error::empty)?;
+            target.Initialize(options.as_ref())?;
+            target.SetSize(cw as u32, h as u32)?;
+            let mut format = GUID_WICPixelFormat24bppBGR;
+            target.SetPixelFormat(&mut format)?;
+            target.WritePixels(h as u32, cstride as u32, &cropped)?;
+            target.Commit()?;
+            encoder.Commit()?;
+            let mut stat = Default::default();
+            memory.Stat(&mut stat, STATFLAG_NONAME)?;
+            let mut data = vec![0u8; stat.cbSize as usize];
+            memory.Seek(0, STREAM_SEEK_SET, None)?;
+            let mut read = 0;
+            memory.Read(data.as_mut_ptr().cast(), data.len() as u32, Some(&mut read)).ok()?;
+            data.truncate(read as usize);
+            Ok(Some((data, first, cw, w)))
+        })();
+        if init {
+            CoUninitialize();
+        }
+        match out {
+            Ok(Some((data, first, kept, w))) => {
+                tracing::info!(first, kept, width = w, "snapmatic: blurred side padding cropped (columns kept / original width)");
+                Some(data)
+            }
+            Ok(None) => {
+                tracing::info!("snapmatic: no blurred padding found; photo kept as the title wrote it");
+                None
+            }
+            Err(e) => {
+                tracing::warn!(%e, "snapmatic: crop failed; photo kept as the title wrote it");
+                None
+            }
+        }
+    }
+}
+
 /// A photo file that does not overwrite an existing one: `<name>.jpg`, then
 /// `<name>_1.jpg`, `<name>_2.jpg`, and so on, reserved with an exclusive
 /// create. Returns the empty file, open, for the caller to write; `None`
@@ -140,7 +251,8 @@ fn export(path: &Path, name: &str) {
         tracing::warn!(name, "snapmatic: not saved; no pictures folder");
         return;
     };
-    save_to(&folder, name, jpeg);
+    let cropped = crop_padding(jpeg);
+    save_to(&folder, name, cropped.as_deref().unwrap_or(jpeg));
 }
 
 /// The photo name of `host_path` (NUL-terminated or not), when the export
@@ -307,4 +419,30 @@ fn the_export_switch_turns_the_export_off() {
     assert!(is_on(Some(OsStr::new(""))));
     assert!(!is_on(Some(OsStr::new("0"))));
     assert!(!is_on(Some(OsStr::new("Off"))));
+}
+
+#[test]
+fn blurred_side_padding_is_cut_at_the_two_sharp_edges() {
+    // 100x20: smooth padding (0..30, 70..100), a sharp textured picture between.
+    let (w, h) = (100, 20);
+    let mut gray = vec![0u8; w * h];
+    for y in 0..h {
+        for x in 0..w {
+            gray[y * w + x] = if (30..70).contains(&x) { 150 + (x % 4) as u8 * 5 + (y % 3) as u8 * 3 } else { (x / 10) as u8 + 100 };
+        }
+    }
+    assert_eq!(sharp_columns(&gray, w, h), Some(30..70));
+    // No padding: a picture all the way across is kept whole.
+    let flat: Vec<u8> = (0..w * h).map(|i| if (i % w + i / w) % 2 == 0 { 220 } else { 40 }).collect();
+    assert_eq!(sharp_columns(&flat, w, h), None);
+    // Smooth everywhere: nothing to find.
+    assert_eq!(sharp_columns(&vec![128; w * h], w, h), None);
+    // A sliver (under 30 % of the width) is doubtful: kept whole.
+    let mut narrow = vec![100u8; w * h];
+    for y in 0..h {
+        for x in 40..60 {
+            narrow[y * w + x] = 150 + (x % 4) as u8 * 5 + (y % 3) as u8 * 3;
+        }
+    }
+    assert_eq!(sharp_columns(&narrow, w, h), None);
 }
