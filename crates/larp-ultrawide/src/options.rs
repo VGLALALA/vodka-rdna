@@ -244,16 +244,25 @@ fn options_with_mode(auto: bool, standalone: bool) -> Options {
 }
 
 /// VODKA: the options of a hosted start (`crate::start_hosted`): the ini's (`ini`, read with the Ultrawide toggle)
-/// or none, `res` (VODKA's Resolution option, a size the title does not list) in place of the ini's own size unless
-/// larp's own resolution is set, and `hosted` set, so VODKA's capacities are not patched here.
+/// or none, `res` (VODKA's Resolution option, a size the title does not list) in place of the ini's own size, else
+/// the ini's size left to larp when larp's own resolution is set, and `hosted` set, so VODKA's capacities are not
+/// patched here.
 pub fn hosted(ini: Option<Options>, res: Option<(u32, u32)>) -> Options {
+    hosted_with(ini, res, larp_own_resolution())
+}
+
+/// [`hosted`] with larp's own resolution (`own_res`, [`larp_own_resolution`]) given. A `res` is that resolution
+/// already (`LARP_RESOLUTION` at a size the title does not list): larp can only draw at it with these patches at that
+/// size, so it is kept; leaving it to larp too made larp fall back to a size the title lists (3440x1440 drawn as
+/// 2560x1440 with black bars).
+fn hosted_with(ini: Option<Options>, res: Option<(u32, u32)>, own_res: Option<String>) -> Options {
     let mut o = ini.unwrap_or_default();
-    if let Some(own_res) = larp_own_resolution() {
+    if res.is_some() {
+        o.res = res;
+    } else if let Some(own_res) = own_res {
         eprintln!("uw: larp's own resolution is set ({own_res}): VI-Ultrawide leaves the resolution, HUD and menus to larp. \
             Set resolution = default in larp's settings.ini to use VI-Ultrawide's instead.");
         leave_resolution_to_larp(&mut o);
-    } else if res.is_some() {
-        o.res = res;
     }
     fit_larpcity_series_s(&mut o);
     o.hosted = true;
@@ -497,19 +506,34 @@ mod tests {
     fn a_hosted_start_keeps_the_ini_but_leaves_the_capacities_to_vodka() {
         // The Ultrawide toggle: the ini's size and features, hosted.
         let ini = || parse("res_x = 3440\nres_y = 1440\nfov_scale = 1.2\nhud_scale = 0.8\n");
-        let o = hosted(Some(ini()), None);
+        let o = hosted_with(Some(ini()), None, None);
         assert!(o.hosted && o.res == Some((3440, 1440)) && o.fov == Some(1.2) && o.hud_scale == Some(0.8));
         // The toggle with a Resolution the title does not list: that size, the ini's features kept.
-        let o = hosted(Some(ini()), Some((2560, 1600)));
+        let o = hosted_with(Some(ini()), Some((2560, 1600)), None);
         assert!(o.hosted && o.res == Some((2560, 1600)) && o.fov == Some(1.2));
         // That Resolution alone: its size only, no ini.
-        let o = hosted(None, Some((2560, 1600)));
+        let o = hosted_with(None, Some((2560, 1600)), None);
         assert!(o.hosted && o.res == Some((2560, 1600)) && o.fov.is_none() && o.hud_scale.is_none());
         // The toggle without a size (auto_res off): the ini's features, nothing sized.
-        let o = hosted(Some(parse("fov_scale = 1.2\n")), None);
+        let o = hosted_with(Some(parse("fov_scale = 1.2\n")), None, None);
         assert!(o.hosted && o.res.is_none() && o.fov == Some(1.2));
         // An unhosted read (VI-Ultrawide's own start) stays unhosted.
         assert!(!ini().hosted);
+    }
+
+    #[test]
+    fn an_unlisted_resolution_is_patched_at_its_size_although_larp_sets_it() {
+        // The Resolution option at 3440x1440 (not one the title lists) sets LARP_RESOLUTION, so larp's own
+        // resolution is set too: the patches must still be made at that size, or larp falls back to 2560x1440.
+        let ini = || parse("auto_res = true\nfov_scale = 1.2\n");
+        let own = || Some("3440x1440".to_string());
+        let o = hosted_with(Some(ini()), Some((3440, 1440)), own());
+        assert!(o.hosted && o.res == Some((3440, 1440)) && o.fov == Some(1.2));
+        let o = hosted_with(None, Some((3440, 1440)), own());
+        assert!(o.hosted && o.res == Some((3440, 1440)));
+        // A size the title lists (no `res`) with the toggle on: still left to larp, as VI-Ultrawide 0.1.11 does.
+        let o = hosted_with(Some(parse("res_x = 3440\nres_y = 1440\nfov_scale = 1.2\n")), None, Some("2560x1440".to_string()));
+        assert!(o.hosted && o.res.is_none() && !o.auto_res && o.fov == Some(1.2));
     }
 
     #[test]
