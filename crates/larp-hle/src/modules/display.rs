@@ -155,8 +155,8 @@ impl Screenshot {
     }
 }
 
-/// `VODKA Screenshots` in the user's pictures folder.
-fn screenshots_folder() -> Option<std::path::PathBuf> {
+/// `VODKA <name>` in the user's pictures folder, created if missing.
+fn pictures_subfolder(name: &str) -> Option<std::path::PathBuf> {
     use windows::Win32::System::Com::CoTaskMemFree;
     use windows::Win32::UI::Shell::{FOLDERID_Pictures, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
     // SAFETY: a plain query; the string is ours to free.
@@ -166,9 +166,20 @@ fn screenshots_folder() -> Option<std::path::PathBuf> {
         CoTaskMemFree(Some(path.0.cast()));
         text.ok()?
     };
-    let folder = std::path::Path::new(&pictures).join("VODKA Screenshots");
+    let folder = std::path::Path::new(&pictures).join(name);
     std::fs::create_dir_all(&folder).ok()?;
     Some(folder)
+}
+
+/// `VODKA Screenshots` in the user's pictures folder.
+fn screenshots_folder() -> Option<std::path::PathBuf> {
+    pictures_subfolder("VODKA Screenshots")
+}
+
+/// `VODKA Snapmatic` in the user's pictures folder, for photos taken with
+/// the in-game phone camera, saved by `snapmatic`.
+pub(crate) fn snapmatic_folder() -> Option<std::path::PathBuf> {
+    pictures_subfolder("VODKA Snapmatic")
 }
 
 /// The next presented frame, saved in [`screenshots_folder`].
