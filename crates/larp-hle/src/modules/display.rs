@@ -177,7 +177,7 @@ fn screenshots_folder() -> Option<std::path::PathBuf> {
 }
 
 /// `VODKA Snapmatic` in the user's pictures folder, for photos taken with
-/// the in-game phone camera, saved by `xgamesave::save_snapmatic`.
+/// the in-game phone camera, saved by `snapmatic`.
 pub(crate) fn snapmatic_folder() -> Option<std::path::PathBuf> {
     pictures_subfolder("VODKA Snapmatic")
 }

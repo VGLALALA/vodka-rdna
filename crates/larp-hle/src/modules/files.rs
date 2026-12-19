@@ -263,7 +263,7 @@ pub extern "system" fn CreateFileW(
     template: Handle,
 ) -> Handle {
     let p = wide(path);
-    host!("kernel32.dll", "CreateFileW": extern "system" fn(*const u16, u32, u32, *const c_void, u32, u32, Handle) -> Handle)(
+    let file = host!("kernel32.dll", "CreateFileW": extern "system" fn(*const u16, u32, u32, *const c_void, u32, u32, Handle) -> Handle)(
         p.ptr(),
         access,
         share,
@@ -271,7 +271,20 @@ pub extern "system" fn CreateFileW(
         disposition,
         flags,
         template,
-    )
+    );
+    opened_for_write(access, file, p.1.as_deref());
+    file
+}
+
+/// Hands a host path the title opened for writing to the Snapmatic export,
+/// which only acts on a photo file.
+fn opened_for_write(access: u32, file: Handle, host: Option<&[u16]>) {
+    const WRITE: u32 = 0x4000_0000 | 0x1000_0000 | 0x2; // GENERIC_WRITE, GENERIC_ALL, FILE_WRITE_DATA
+    if access & WRITE != 0 && file as isize != -1 {
+        if let Some(host) = host {
+            super::snapmatic::written(host);
+        }
+    }
 }
 
 pub extern "system" fn CreateFileA(
@@ -285,7 +298,7 @@ pub extern "system" fn CreateFileA(
 ) -> Handle {
     match narrow(path) {
         Some(p) => {
-            host!("kernel32.dll", "CreateFileW": extern "system" fn(*const u16, u32, u32, *const c_void, u32, u32, Handle) -> Handle)(
+            let file = host!("kernel32.dll", "CreateFileW": extern "system" fn(*const u16, u32, u32, *const c_void, u32, u32, Handle) -> Handle)(
                 p.as_ptr(),
                 access,
                 share,
@@ -293,7 +306,9 @@ pub extern "system" fn CreateFileA(
                 disposition,
                 flags,
                 template,
-            )
+            );
+            opened_for_write(access, file, Some(&p));
+            file
         }
         None => {
             host!("kernel32.dll", "CreateFileA": extern "system" fn(*const c_char, u32, u32, *const c_void, u32, u32, Handle) -> Handle)(
@@ -318,13 +333,15 @@ pub extern "system" fn CreateFile2(
     params: *const c_void,
 ) -> Handle {
     let p = wide(path);
-    host!("kernel32.dll", "CreateFile2": extern "system" fn(*const u16, u32, u32, u32, *const c_void) -> Handle)(
+    let file = host!("kernel32.dll", "CreateFile2": extern "system" fn(*const u16, u32, u32, u32, *const c_void) -> Handle)(
         p.ptr(),
         access,
         share,
         disposition,
         params,
-    )
+    );
+    opened_for_write(access, file, p.1.as_deref());
+    file
 }
 
 pub extern "system" fn DeleteFileA(path: *const c_char) -> i32 {
@@ -467,11 +484,18 @@ pub extern "system" fn FindFirstFileExW(
 
 pub extern "system" fn MoveFileExW(from: *const u16, to: *const u16, flags: u32) -> i32 {
     let (from, to) = (wide(from), wide(to));
-    host!("kernel32.dll", "MoveFileExW": extern "system" fn(*const u16, *const u16, u32) -> i32)(
+    let moved = host!("kernel32.dll", "MoveFileExW": extern "system" fn(*const u16, *const u16, u32) -> i32)(
         from.ptr(),
         to.ptr(),
         flags,
-    )
+    );
+    // A file written under another name and renamed into place is complete.
+    if moved != 0 {
+        if let Some(host) = to.1.as_deref() {
+            super::snapmatic::written(host);
+        }
+    }
+    moved
 }
 
 pub extern "system" fn SetCurrentDirectoryA(path: *const c_char) -> i32 {

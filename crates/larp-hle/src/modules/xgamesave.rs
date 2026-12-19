@@ -182,16 +182,14 @@ fn save_worker() {
                 Some(update.submit(&turn))
             }
         }));
-        let (hr, exports) = match result {
-            Ok(Some(pair)) => pair,
+        let hr = match result {
+            Ok(Some(hr)) => hr,
             Ok(None) => continue,
-            Err(_) => (E_FAIL, Vec::new()),
+            Err(_) => E_FAIL,
         };
-        // Release the lock before exporting photos or running the completion
-        // callback; exporting touches the pictures folder and a callback that
-        // takes saves_lock() again must not deadlock with this turn.
+        // Release the lock before running the completion callback; a callback
+        // that takes saves_lock() again must not deadlock with this turn.
         drop(turn);
-        export_snapmatics(exports);
         // Publish after releasing the turn; a bad completion must not stop later jobs.
         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| complete(hr)));
     }
@@ -566,19 +564,16 @@ fn io_error(dir: &Path, e: &std::io::Error) -> HRESULT {
 }
 
 impl Update {
-    /// Applies the update as one new version of the container, returning the
-    /// Snapmatic photos it wrote (`name`, bytes) for the caller to export
-    /// once the save turn is out: exporting touches the pictures folder and
-    /// must not hold the turn or block the title thread.
-    fn submit(&self, _turn: &Turn) -> (HRESULT, Vec<(String, Vec<u8>)>) {
+    /// Applies the update as one new version of the container.
+    fn submit(&self, _turn: &Turn) -> HRESULT {
         let current = match current(&self.dir) {
             Ok(v) => v,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-            Err(e) => return (io_error(&self.dir, &e), Vec::new()),
+            Err(e) => return io_error(&self.dir, &e),
         };
         if current.as_ref().is_some_and(|v| v.name != self.name) {
             // Another container's name hashes alike: never mix the two.
-            return (NO_ACCESS, Vec::new());
+            return NO_ACCESS;
         }
         // The blobs after the update: name → new data or the kept file.
         let mut blobs: Vec<(&str, Source<'_>)> = current
@@ -603,7 +598,7 @@ impl Update {
             })
             .sum();
         if written > MAX_UPDATE {
-            return (UPDATE_TOO_BIG, Vec::new());
+            return UPDATE_TOO_BIG;
         }
         let replaced: u64 = current.as_ref().map_or(0, |v| {
             let sizes = v.sizes();
@@ -613,29 +608,19 @@ impl Update {
         let root = self.dir.parent().unwrap_or(&self.dir);
         let free = storage::disk_free(root);
         if let Some(hr) = no_room(written as u64, replaced, used_bytes(root), free) {
-            return (hr, Vec::new());
+            return hr;
         }
         let display = self.display.as_deref();
         let display = display.or(current.as_ref().map(|v| v.display.as_str()));
-        let Some(number) = current.as_ref().map_or(Some(1), |v| v.highest.checked_add(1)) else { return (NO_ACCESS, Vec::new()) };
+        let Some(number) = current.as_ref().map_or(Some(1), |v| v.highest.checked_add(1)) else { return NO_ACCESS };
         if let Err(e) = commit(&self.dir, number, &self.name, display.unwrap_or(""), &blobs) {
-            return (io_error(&self.dir, &e), Vec::new());
+            return io_error(&self.dir, &e);
         }
-        // The photos this update wrote, to export once the turn is released:
-        // only committed Data blobs (never kept files), collected here so the
-        // write itself happens without the lock.
-        let exports: Vec<(String, Vec<u8>)> = blobs
-            .iter()
-            .filter_map(|(name, source)| match source {
-                Source::Data(data) if is_snapmatic(name) => Some(((*name).to_owned(), (*data).to_vec())),
-                _ => None,
-            })
-            .collect();
         // The old version is garbage now; a crash here leaves it for later.
         if let Some(old) = &current {
             let _ = std::fs::remove_dir_all(&old.dir);
         }
-        (S_OK, exports)
+        S_OK
     }
 }
 
@@ -656,106 +641,11 @@ fn a_bad_newer_version_does_not_displace_the_last_complete_save() {
     assert_eq!(read(&c, None).unwrap()[0].1, b"last good");
     let update = Update { dir: dir.clone(), name: "test".into(), display: None,
         changes: vec![("checkpoint".into(), Some(b"next".to_vec()))] };
-    assert_eq!(update.submit(&saves_lock()).0, S_OK);
+    assert_eq!(update.submit(&saves_lock()), S_OK);
     assert!(dir.join("v5/manifest").is_file());
     assert_eq!(read(&c, None).unwrap()[0].1, b"next");
     assert!(dir.join("v09").is_dir());
     std::fs::remove_dir_all(root).unwrap();
-}
-
-#[cfg(test)]
-#[test]
-fn snapmatic_names_are_the_full_photo_and_its_thumbnail() {
-    assert!(is_snapmatic("GA411_0001"));
-    assert!(is_snapmatic("GA811_thumb"));
-    assert!(!is_snapmatic("GA411"));
-    assert!(!is_snapmatic("GA811"));
-    assert!(!is_snapmatic("checkpoint"));
-}
-
-#[cfg(test)]
-#[test]
-fn a_photo_path_does_not_overwrite_an_existing_file() {
-    let unique = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-    let root = std::env::temp_dir().join(format!("larp-snapmatic-{}-{unique}", std::process::id()));
-    std::fs::create_dir_all(&root).unwrap();
-    let (first, mut file) = photo_path(&root, "GA411_0001").unwrap();
-    assert_eq!(first.file_name().unwrap(), "GA411_0001.jpg");
-    file.write_all(b"x").unwrap();
-    drop(file);
-    let (second, _) = photo_path(&root, "GA411_0001").unwrap();
-    assert_eq!(second.file_name().unwrap(), "GA411_0001_1.jpg");
-    std::fs::remove_dir_all(root).unwrap();
-}
-
-#[cfg(test)]
-#[test]
-fn only_committed_snapmatic_blobs_are_collected_for_export() {
-    let unique = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-    let root = std::env::temp_dir().join(format!("larp-snapmatic-submit-{}-{unique}", std::process::id()));
-    std::fs::create_dir(&root).unwrap();
-    let c = Container { dir: container_dir(&root, "slot"), name: "slot".into() };
-    let photo = b"\xFF\xD8\xFF\xE0larp snapmatic";
-    let first = Update {
-        dir: c.dir.clone(), name: c.name.clone(), display: None,
-        changes: vec![
-            ("GA411_0001".into(), Some(photo.to_vec())),
-            ("GA811_thumb".into(), Some(photo.to_vec())),
-            ("checkpoint".into(), Some(b"state".to_vec())),
-        ],
-    };
-    let (hr, exports) = first.submit(&saves_lock());
-    assert_eq!(hr, S_OK);
-    // Only the Snapmatic blobs this update wrote, in commit order; the
-    // non-photo blob is not exported.
-    assert_eq!(exports, vec![
-        ("GA411_0001".to_string(), photo.to_vec()),
-        ("GA811_thumb".to_string(), photo.to_vec()),
-    ]);
-    // Rewriting only the non-photo blob keeps the photos as files, so the
-    // update exports nothing: a kept blob is never re-exported.
-    let second = Update {
-        dir: c.dir.clone(), name: c.name.clone(), display: None,
-        changes: vec![("checkpoint".into(), Some(b"state 2".to_vec()))],
-    };
-    let (hr, exports) = second.submit(&saves_lock());
-    assert_eq!(hr, S_OK);
-    assert!(exports.is_empty());
-    // A failed update exports nothing either.
-    let wrong = Update {
-        dir: c.dir.clone(), name: "other slot".into(), display: None,
-        changes: vec![("GA411_0002".into(), Some(photo.to_vec()))],
-    };
-    let (hr, exports) = wrong.submit(&saves_lock());
-    assert_eq!(hr, NO_ACCESS);
-    assert!(exports.is_empty());
-    std::fs::remove_dir_all(root).unwrap();
-}
-
-#[cfg(test)]
-#[test]
-fn an_identical_photo_is_not_written_twice() {
-    let unique = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-    let folder = std::env::temp_dir().join(format!("larp-snapmatic-dedup-{}-{unique}", std::process::id()));
-    std::fs::create_dir_all(&folder).unwrap();
-    let photo = b"\xFF\xD8\xFF\xE0larp snapmatic";
-    save_snapmatic_to(&folder, "GA411_0001", photo);
-    save_snapmatic_to(&folder, "GA411_0001", photo);
-    // The identical second write is deduplicated: one file, the first bytes.
-    let files: Vec<_> = std::fs::read_dir(&folder).unwrap().map(|e| e.unwrap().path()).collect();
-    assert_eq!(files.len(), 1);
-    assert_eq!(files[0].file_name().unwrap().to_str().unwrap(), "GA411_0001.jpg");
-    assert_eq!(std::fs::read(&files[0]).unwrap(), photo.to_vec());
-    std::fs::remove_dir_all(folder).unwrap();
-}
-
-#[cfg(test)]
-#[test]
-fn the_export_switch_turns_the_export_off() {
-    // SAFETY: this is the only test that reads LARP_SNAPMATIC_EXPORT, and no
-    // other thread asks for it, so the cached answer is ours.
-    unsafe { std::env::set_var("LARP_SNAPMATIC_EXPORT", "0") };
-    assert!(!snapmatic_export());
 }
 
 #[cfg(test)]
@@ -1257,112 +1147,6 @@ extern "system" fn close_update(_: This, update: *mut Update) {
     take(update);
 }
 
-/// Whether `name` is a Snapmatic photo blob: the title's full JPEG
-/// (`GA411_`) or its cropped thumbnail (`GA811_`), as named by the
-/// maintainer's copyback notes.
-fn is_snapmatic(name: &str) -> bool {
-    name.starts_with("GA411_") || name.starts_with("GA811_")
-}
-
-/// The base of a Snapmatic photo's file name, before the `.jpg` extension
-/// and any `_N` suffix added for duplicates. `file_name` percent-encodes to
-/// ASCII; capped so the suffix and `.jpg` stay within NTFS's 255-character
-/// component limit.
-fn photo_base(name: &str) -> String {
-    file_name(name).chars().take(200).collect()
-}
-
-/// A photo file that does not overwrite an existing one: `<base>.jpg`, then
-/// `<base>_1.jpg`, `<base>_2.jpg`, and so on until a free name, reserved with
-/// an exclusive create so two titles racing for the same photo each get their
-/// own. Returns the empty file, still open, for the caller to write. `None`
-/// if no free name can be created.
-fn photo_path(folder: &Path, name: &str) -> Option<(PathBuf, std::fs::File)> {
-    let base = photo_base(name);
-    for n in 0.. {
-        let candidate = if n == 0 {
-            format!("{base}.jpg")
-        } else {
-            format!("{base}_{n}.jpg")
-        };
-        let path = folder.join(candidate);
-        match std::fs::File::create_new(&path) {
-            Ok(file) => return Some((path, file)),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(_) => return None,
-        }
-    }
-    unreachable!("every photo file name is taken")
-}
-
-/// The photo named `base` already in `folder` with exactly `data`, if so.
-/// Compares the size first, then the bytes, so an unchanged photo is not
-/// written again.
-fn same_photo(folder: &Path, base: &str, data: &[u8]) -> Option<PathBuf> {
-    let path = folder.join(format!("{base}.jpg"));
-    let Ok(meta) = std::fs::metadata(&path) else {
-        return None;
-    };
-    if !meta.is_file() || meta.len() != data.len() as u64 {
-        return None;
-    }
-    std::fs::read(&path)
-        .ok()
-        .filter(|existing| existing == data)
-        .map(|_| path)
-}
-
-/// Copies a Snapmatic photo blob to `Pictures\VODKA Snapmatic`, next to the
-/// normal save, once the save it belongs to is committed. The bytes are the
-/// title's already-encoded JPEG; anything that is not one is skipped, so a
-/// wrong guess here is a no-op. Set `LARP_SNAPMATIC_EXPORT=0` to turn the
-/// export off.
-fn save_snapmatic(name: &str, data: &[u8]) {
-    if !snapmatic_export() {
-        return;
-    }
-    if !is_snapmatic(name) {
-        return;
-    }
-    if !data.starts_with(&[0xFF, 0xD8]) {
-        tracing::warn!(name, "snapmatic: skipped; not a JPEG");
-        return;
-    }
-    let Some(folder) = super::display::snapmatic_folder() else {
-        tracing::warn!(name, "snapmatic: not saved; no pictures folder");
-        return;
-    };
-    save_snapmatic_to(&folder, name, data);
-}
-
-/// Writes one Snapmatic photo to `folder`, deduplicated: an identical file
-/// already there is kept, a different one gets a free `_N` suffix. The caller
-/// has already confirmed the export is on and the bytes are a photo.
-fn save_snapmatic_to(folder: &Path, name: &str, data: &[u8]) {
-    let base = photo_base(name);
-    if let Some(path) = same_photo(folder, &base, data) {
-        tracing::info!(path = %path.display(), "snapmatic: photo already saved; identical file kept");
-        return;
-    }
-    let Some((path, mut file)) = photo_path(folder, name) else {
-        tracing::warn!(name, "snapmatic: not saved; no free file name");
-        return;
-    };
-    if let Err(e) = file.write_all(data) {
-        let _ = std::fs::remove_file(&path);
-        tracing::warn!(name, %e, "snapmatic: not saved");
-        return;
-    }
-    tracing::info!(path = %path.display(), "snapmatic: photo saved");
-}
-
-/// Exports the Snapmatic photos an update wrote, after the save turn is out.
-fn export_snapmatics(exports: Vec<(String, Vec<u8>)>) {
-    for (name, data) in exports {
-        save_snapmatic(&name, &data);
-    }
-}
-
 extern "system" fn write_blob(
     _: This,
     update: *mut Update,
@@ -1439,24 +1223,13 @@ fn async_gamesave() -> bool {
     })
 }
 
-/// Snapmatic photos are exported by default; `LARP_SNAPMATIC_EXPORT=0`
-/// (or `off`, `false`, `no`) turns the export off.
-fn snapmatic_export() -> bool {
-    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ENABLED.get_or_init(|| {
-        larp_core::switch::word("LARP_SNAPMATIC_EXPORT", &["0", "off", "false", "no"]).is_none()
-    })
-}
-
 extern "system" fn submit_async(_: This, update: *const Update, block: *mut AsyncBlock) -> HRESULT {
     let identity = (&raw const SUBMIT).cast();
     let Some(update) = get(update).cloned() else {
         return xasync::finished(block, identity, E_INVALIDARG);
     };
     if !async_gamesave() {
-        let (hr, exports) = update.submit(&saves_lock());
-        // The temporary turn is dropped here; export without holding it.
-        export_snapmatics(exports);
+        let hr = update.submit(&saves_lock());
         return xasync::finished(block, identity, hr);
     }
     let mut state = saves();
