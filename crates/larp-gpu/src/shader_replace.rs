@@ -341,6 +341,9 @@ fn identity_of(own: Option<&HashMap<ReplacementKey, File>>, files: &HashMap<Repl
 
 /// A deterministic digest of every active shader replacement (bytes, `.views`,
 /// and `.interface`), for the pipeline warm manifest (`pipeline::manifest`).
+/// Kept from the first call, and the program's own count only on a Radeon
+/// ([`built_in_used`]): call it once the host device has said its vendor, as
+/// `pipeline::manifest` `identity_now` does.
 pub(crate) fn identity() -> [u8; 32] {
     static IDENTITY: OnceLock<[u8; 32]> = OnceLock::new();
     *IDENTITY.get_or_init(|| {

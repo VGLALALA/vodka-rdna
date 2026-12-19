@@ -504,6 +504,7 @@ fn identity_now(dir: &Path) -> Option<[u8; IDENTITY]> {
             return None;
         }
     };
+    // First of all: the card's vendor, which the device says, decides which replacements are used.
     let _ = crate::host::host();
     let parts = Parts {
         dir: dir.as_os_str().as_encoded_bytes().to_vec(),

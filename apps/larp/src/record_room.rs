@@ -14,6 +14,11 @@
 //! When even that is full, the allocator gives the title's own record for none: what each set is created with, and
 //! what the title never gives back. The caller's writes go into memory of ours. What asked is drawn without its
 //! textures until the title makes its record again.
+//!
+//! The record for none cannot reach the free list that way. Records are given back through one function
+//! (title+0xb4480), which this build calls from two places: the rebuild of a set's record (title+0x4f3f673) and
+//! title+0x5237ffe. Both compare the index with the one for none (image+0x6ba7c30) just before, and leave the call
+//! out when they are the same: a set created with it goes through the same test on its first rebuild.
 
 use larp_game::hooks::RecordRoom;
 use std::cell::UnsafeCell;
