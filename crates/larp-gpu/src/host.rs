@@ -1929,6 +1929,7 @@ fn create() -> windows::core::Result<Host> {
         if amd {
             tracing::info!(
                 rdna2,
+                rdna3,
                 rdna4,
                 wine,
                 bvh_fences = larp_shader::emit::bvh_fences_enabled(),
