@@ -257,8 +257,9 @@ pub fn rdna3_device(device: u32) -> bool {
 /// The default FSR version on this host: FSR 4 on an RX 9000 (RDNA 4) or
 /// RX 7000 (RDNA 3) card, FSR 3.1 on an older AMD card; `None` (the newest
 /// the runtime offers) on another vendor's card. AMD released FSR 4.1 for
-/// RDNA 3 with Adrenalin 26.6.2 (June 2026); for RDNA 2 it is announced, not
-/// released, and an RX 6750 GRE showed grainy shadows and dark water with it.
+/// RDNA 3 with Adrenalin 26.6.2 (June 2026) and for RDNA 2 with 26.10.1
+/// (October 2026); RDNA 2 stays on FSR 3.1 by default because an RX 6750 GRE
+/// showed grainy shadows and dark water with FSR 4 under this layer (#328).
 fn default_major() -> Option<u32> {
     default_major_for(
         larp_shader::emit::host_is_amd(),
