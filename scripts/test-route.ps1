@@ -323,7 +323,11 @@ foreach ($name in $scenes) {
         foreach ($m in $measured) {
             $rows.Add([pscustomobject]@{
                     Scene = $name; Run = $run; Result = $how; Segment = $m.Segment; Frames = $m.Frames
-                    AvgFps = $m.AvgFps; Low1Fps = $m.Low1Fps; Low01Fps = $m.Low01Fps; LongestMs = $m.LongestMs
+                    # Export-Csv formats numbers in the local culture. Keep summary.csv portable.
+                    AvgFps = $m.AvgFps.ToString([cultureinfo]::InvariantCulture)
+                    Low1Fps = $m.Low1Fps.ToString([cultureinfo]::InvariantCulture)
+                    Low01Fps = $m.Low01Fps.ToString([cultureinfo]::InvariantCulture)
+                    LongestMs = $m.LongestMs.ToString([cultureinfo]::InvariantCulture)
                 })
         }
         $crash = if (Test-Path -LiteralPath (Join-Path $out 'crashes.log')) { ', crashes.log kept' } else { '' }
@@ -356,7 +360,17 @@ function Get-Means($table) {
 }
 $now = @(Get-Means $rows)
 $before = @{}
-if ($previous) { foreach ($b in Get-Means (Import-Csv -LiteralPath (Join-Path $previous.FullName 'summary.csv'))) { $before[$b.Key] = $b } }
+if ($previous) {
+    $prior = Import-Csv -LiteralPath (Join-Path $previous.FullName 'summary.csv')
+    # Old summaries used local decimal separators and no grouping. A direct [double] cast
+    # reads "28,5" as 285. Normalize only the metrics used in the comparison, never labels.
+    foreach ($row in $prior) {
+        foreach ($field in 'AvgFps', 'Low1Fps', 'LongestMs') {
+            $row.$field = $row.$field -replace '[,\u066B]', '.'
+        }
+    }
+    foreach ($b in Get-Means $prior) { $before[$b.Key] = $b }
+}
 $compare = $now | ForEach-Object {
     $b = $before[$_.Key]
     [pscustomobject]@{
