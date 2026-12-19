@@ -845,6 +845,7 @@ pub(crate) fn module() -> HleModule {
             "kernel32.dll",
             "kernelbase.dll",
             "api-ms-win-core-file-*",
+            "api-ms-win-core-handle-*", // CloseHandle, for the Snapmatic export
             "api-ms-win-core-processenvironment-*",
             "ucrtbase.dll",
             "api-ms-win-crt-stdio-*",

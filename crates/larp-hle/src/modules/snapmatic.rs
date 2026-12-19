@@ -22,6 +22,10 @@ use std::sync::Mutex;
 /// exported twice at once.
 static BUSY: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
+/// How long after opening a photo file the export goes ahead even if the
+/// close was not seen.
+const LATE: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// Write handles the title holds on photo files, as (handle, host path).
 static OPEN: Mutex<Vec<(usize, PathBuf)>> = Mutex::new(Vec::new());
 
@@ -161,6 +165,18 @@ pub(super) fn seen(api: &str, path: &[u16], access: u32) {
 pub(super) fn opened(handle: usize, host_path: &[u16]) {
     if let Some(path) = photo(host_path) {
         OPEN.lock().unwrap_or_else(|e| e.into_inner()).push((handle, path));
+        // Safety net if the close is never seen: one export after a delay.
+        let _ = std::thread::Builder::new().name("snapmatic-late".into()).spawn(move || {
+            std::thread::sleep(LATE);
+            let path = {
+                let mut open = OPEN.lock().unwrap_or_else(|e| e.into_inner());
+                open.iter().position(|(h, _)| *h == handle).map(|i| open.swap_remove(i).1)
+            };
+            if let Some(path) = path {
+                tracing::info!(path = %path.display(), "snapmatic: handle still open after the delay; exporting what is there");
+                finished(path);
+            }
+        });
     }
 }
 
@@ -173,6 +189,7 @@ pub(super) fn closed(handle: usize) {
         };
         open.swap_remove(i).1
     };
+    tracing::info!(path = %path.display(), "snapmatic: the title closed the handle");
     finished(path);
 }
 
