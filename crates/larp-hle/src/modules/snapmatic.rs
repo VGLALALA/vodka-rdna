@@ -147,6 +147,16 @@ fn photo(host_path: &[u16]) -> Option<PathBuf> {
     path.file_name().and_then(|n| n.to_str()).is_some_and(is_photo).then_some(path).filter(|_| enabled())
 }
 
+/// Logs (info) every open of a `GA4xx`/`GA8xx` file by `api`, whatever the
+/// access: which API the title writes photos with.
+pub(super) fn seen(api: &str, path: &[u16], access: u32) {
+    let wide = path.strip_suffix(&[0]).unwrap_or(path);
+    let path = PathBuf::from(OsString::from_wide(wide));
+    if path.file_name().and_then(|n| n.to_str()).is_some_and(|n| is_photo(n) || n.starts_with("GA8")) {
+        tracing::info!(api, path = %path.display(), access = format_args!("{access:#x}"), "snapmatic: the title opens a photo file");
+    }
+}
+
 /// The title opened `host_path` for writing and got `handle`.
 pub(super) fn opened(handle: usize, host_path: &[u16]) {
     if let Some(path) = photo(host_path) {

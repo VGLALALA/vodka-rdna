@@ -184,6 +184,17 @@ impl Wide {
     fn ptr(&self) -> *const u16 {
         self.1.as_ref().map_or(self.0, |p| p.as_ptr())
     }
+
+    /// The path the host is given: the host path, else the title's own.
+    fn path(&self) -> Option<&[u16]> {
+        if let Some(host) = self.1.as_deref() {
+            return Some(host);
+        }
+        // SAFETY: the title passes a NUL-terminated path (see `wide`).
+        (!self.0.is_null()).then(|| unsafe {
+            std::slice::from_raw_parts(self.0, (0..).take_while(|&i| *self.0.add(i) != 0).count())
+        })
+    }
 }
 
 fn wide(path: *const u16) -> Wide {
@@ -272,14 +283,17 @@ pub extern "system" fn CreateFileW(
         flags,
         template,
     );
-    opened_for_write(access, file, p.1.as_deref());
+    opened_for_write("CreateFile", access, file, p.path());
     file
 }
 
-/// Tells the Snapmatic export about a host path the title opened for
-/// writing (only paths redirected to the host are seen); it acts on photo
-/// files only, once the title closes the handle.
-fn opened_for_write(access: u32, file: Handle, host: Option<&[u16]>) {
+/// Tells the Snapmatic export about a path the title opened for writing
+/// (redirected to the host or not); it acts on photo files only, once the
+/// title closes the handle.
+fn opened_for_write(api: &str, access: u32, file: Handle, host: Option<&[u16]>) {
+    if let Some(host) = host {
+        super::snapmatic::seen(api, host, access);
+    }
     // GENERIC_WRITE, GENERIC_ALL, MAXIMUM_ALLOWED, FILE_WRITE_DATA, FILE_APPEND_DATA
     const WRITE: u32 = 0x4000_0000 | 0x1000_0000 | 0x0200_0000 | 0x2 | 0x4;
     if access & WRITE != 0 && file as isize != -1 {
@@ -308,6 +322,7 @@ pub extern "system" fn CreateFileA(
     flags: u32,
     template: Handle,
 ) -> Handle {
+    seen_narrow("CreateFileA", path);
     match narrow(path) {
         Some(p) => {
             let file = host!("kernel32.dll", "CreateFileW": extern "system" fn(*const u16, u32, u32, *const c_void, u32, u32, Handle) -> Handle)(
@@ -319,7 +334,7 @@ pub extern "system" fn CreateFileA(
                 flags,
                 template,
             );
-            opened_for_write(access, file, Some(&p));
+            opened_for_write("CreateFileA", access, file, Some(&p));
             file
         }
         None => {
@@ -352,7 +367,7 @@ pub extern "system" fn CreateFile2(
         disposition,
         params,
     );
-    opened_for_write(access, file, p.1.as_deref());
+    opened_for_write("CreateFile", access, file, p.path());
     file
 }
 
@@ -503,7 +518,8 @@ pub extern "system" fn MoveFileExW(from: *const u16, to: *const u16, flags: u32)
     );
     // A file written under another name and renamed into place is complete.
     if moved != 0 {
-        if let Some(host) = to.1.as_deref() {
+        if let Some(host) = to.path() {
+            super::snapmatic::seen("MoveFileExW", host, flags);
             super::snapmatic::renamed(host);
         }
     }
@@ -527,8 +543,26 @@ pub extern "system" fn SetCurrentDirectoryA(path: *const c_char) -> i32 {
 
 // The C runtime (ucrtbase, which the title's CRT imports bind to).
 
+/// [`seen_crt`] for a narrow path.
+fn seen_narrow(api: &str, path: *const c_char) {
+    if !path.is_null() {
+        // SAFETY: the title passes a NUL-terminated path.
+        let name = unsafe { std::ffi::CStr::from_ptr(path) }.to_string_lossy();
+        let wide: Vec<u16> = name.encode_utf16().collect();
+        super::snapmatic::seen(api, &wide, 0);
+    }
+}
+
+/// Logs a CRT open of a photo file (diagnosis: which API the title uses).
+fn seen_crt(api: &str, p: &Wide) {
+    if let Some(path) = p.path() {
+        super::snapmatic::seen(api, path, 0);
+    }
+}
+
 pub extern "C" fn _wfopen(path: *const u16, mode: *const u16) -> File {
     let p = wide(path);
+    seen_crt("_wfopen", &p);
     host!("ucrtbase.dll", "_wfopen": extern "C" fn(*const u16, *const u16) -> File)(p.ptr(), mode)
 }
 
@@ -543,6 +577,7 @@ pub extern "C" fn _wfopen_s(out: *mut File, path: *const u16, mode: *const u16) 
 
 pub extern "C" fn _wfsopen(path: *const u16, mode: *const u16, share: i32) -> File {
     let p = wide(path);
+    seen_crt("_wfsopen", &p);
     host!("ucrtbase.dll", "_wfsopen": extern "C" fn(*const u16, *const u16, i32) -> File)(
         p.ptr(),
         mode,
@@ -669,6 +704,7 @@ pub extern "C" fn fread(buffer: *mut u8, size: usize, count: usize, stream: File
 }
 
 pub extern "C" fn fopen(path: *const c_char, mode: *const c_char) -> File {
+    seen_narrow("fopen", path);
     match narrow(path) {
         Some(p) => host!("ucrtbase.dll", "_wfopen": extern "C" fn(*const u16, *const u16) -> File)(
             p.as_ptr(),
@@ -683,6 +719,7 @@ pub extern "C" fn fopen(path: *const c_char, mode: *const c_char) -> File {
 }
 
 pub extern "C" fn fopen_s(out: *mut File, path: *const c_char, mode: *const c_char) -> i32 {
+    seen_narrow("fopen_s", path);
     match narrow(path) {
         Some(p) => {
             host!("ucrtbase.dll", "_wfopen_s": extern "C" fn(*mut File, *const u16, *const u16) -> i32)(
@@ -702,6 +739,7 @@ pub extern "C" fn fopen_s(out: *mut File, path: *const c_char, mode: *const c_ch
 /// `_open(path, flags[, mode])` is variadic; on x64 the optional integer
 /// travels in the same register either way, so it is passed on as is.
 pub extern "C" fn _open(path: *const c_char, flags: i32, mode: i32) -> i32 {
+    seen_narrow("_open", path);
     match narrow(path) {
         Some(p) => host!("ucrtbase.dll", "_wopen": extern "C" fn(*const u16, i32, i32) -> i32)(
             p.as_ptr(),
@@ -717,6 +755,7 @@ pub extern "C" fn _open(path: *const c_char, flags: i32, mode: i32) -> i32 {
 /// See [`_open`]; used by libHttpClient.
 pub extern "C" fn _wopen(path: *const u16, flags: i32, mode: i32) -> i32 {
     let p = wide(path);
+    seen_crt("_wopen", &p);
     host!("ucrtbase.dll", "_wopen": extern "C" fn(*const u16, i32, i32) -> i32)(
         p.ptr(),
         flags,
@@ -773,6 +812,7 @@ const FIOPEN_WIDE: &str = "?_Fiopen@std@@YAPEAU_iobuf@@PEB_WHH@Z";
 /// `_Fiopen(const wchar_t* path, ios_base::openmode, int protection)`.
 extern "C" fn fiopen_wide(path: *const u16, mode: i32, protection: i32) -> File {
     let p = wide(path);
+    seen_crt("_Fiopen", &p);
     host!("msvcp140.dll", "?_Fiopen@std@@YAPEAU_iobuf@@PEB_WHH@Z": extern "C" fn(*const u16, i32, i32) -> File)(
         p.ptr(),
         mode,
